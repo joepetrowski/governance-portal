@@ -21,6 +21,11 @@ The portal:
 - Offers to place the decision deposit and vote aye when opening a referendum. Both are chosen by
   default, and take a second signature once the referendum is finalized and its index is known.
 - Gives every card a link, such as `#polkadot-1973`, that opens the page on that referendum.
+- Links each referendum to its page on [Subsquare](https://subsquare.io), where it is discussed.
+- Lets the account that submitted a referendum set the title and description that Subsquare shows
+  for it, by signing a message (not a transaction). For a system upgrade to a Fellowship release,
+  and the Fellowship referendum that whitelists it, the fields start from a template. On a
+  Fellowship referendum, a proxy of the submitter can sign for it.
 - Keeps showing a Fellowship referendum after it has passed, with its final tally, while the public
   referendum that it whitelisted is open.
 - Keeps a referendum on the page for 24 hours after it ends, with how it ended and its final
@@ -51,7 +56,9 @@ uses GitHub's API to download runtime build artifacts. It hashes each Wasm blob 
 hash to the release notes, but it does not build the blob from source.
 
 The portal is not a discussion forum. It follows active referenda, and keeps one that has ended in
-view for 24 hours, or for as long as someone holds a link to it.
+view for 24 hours, or for as long as someone holds a link to it. Discussion happens on Subsquare.
+The portal calls Subsquare's API only when a submitter opens the editor for a title and
+description. Nothing else on the page depends on it.
 
 ## Development
 
@@ -84,7 +91,8 @@ provide them too:
   them at `/release-asset/:tag/:file`. It fetches only runtime files of `polkadot-fellows/runtimes`
   releases, and stores nothing.
 - **Security headers.** The content security policy lists every host that the portal may connect to.
-  An RPC endpoint added to `src/chains.ts` must also be added there, which a test checks.
+  An RPC endpoint added to `src/chains.ts` must also be added there, and so must the Subsquare APIs
+  in `src/gov/subsquare.ts`. Tests check both.
 
 `npm run dev` does not apply the headers, and it replaces the edge function with a proxy of its
 own. To test both as Netlify serves them, build the portal and run

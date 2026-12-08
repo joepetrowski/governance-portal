@@ -12,7 +12,9 @@ the deployment. Read it first. This file holds the conventions that the README d
   chain only where it matters for judging a proposal.
 - **Static and self-contained.** There is no backend, no stored user data, and no third-party
   indexer. Everything shown is read from live chain state, or from GitHub for releases. Do not add
-  a service, analytics, or an API that the portal would depend on.
+  a service, analytics, or an API that the portal would depend on. The one exception is Subsquare:
+  The editor for a referendum's title and description reads from and posts to its API, only when
+  a submitter opens it. Nothing else may depend on Subsquare.
 - **Do not guess.** Show a semantic description (such as "System upgrade to version 2.6.0") only
   when the code can establish it with high confidence, for example by matching a hash. Otherwise
   state the calls plainly. The same applies to code and documentation: Verify chain behavior
@@ -114,11 +116,15 @@ Look hardest at these, and ask the maintainer before approving a change to any o
 - **Transactions:** anything in `src/ui/tx.ts`, `src/gov/proxy.ts`, the vote, deposit, cleanup,
   apply, and whitelist controls, the release wizard, and `src/ui/opengov.ts`. The call that is
   signed must match what the page shows.
+- **Signed messages:** `src/gov/subsquare.ts` and `src/ui/SubsquareEditor.tsx`. The message that
+  the wallet signs must be the one that the page shows, and must name the referendum that the
+  chain has.
 - **Decoding and descriptions:** `src/gov/decode.ts` and whatever turns calls into prose. A wrong or
   overconfident description misleads voters.
-- **Network access:** `netlify.toml`, the edge function, and the endpoints in `src/chains.ts`. A
-  new host in the content security policy, a looser policy, or a proxy that fetches more than
-  runtime files of `polkadot-fellows/runtimes` releases needs a reason.
+- **Network access:** `netlify.toml`, the edge function, the endpoints in `src/chains.ts`, and the
+  Subsquare APIs in `src/gov/subsquare.ts`. A new host in the content security policy, a looser
+  policy, or a proxy that fetches more than runtime files of `polkadot-fellows/runtimes` releases
+  needs a reason.
 - **Dependencies:** `package.json`, `package-lock.json`, and the `opengov` package URL. A new
   dependency needs a reason, and the lockfile must match the manifest.
 - **Generated and binary files:** the metadata in `.papi/` and `tests/fixtures.json` cannot be

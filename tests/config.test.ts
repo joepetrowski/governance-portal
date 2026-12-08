@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { CHAIN_IDS, CHAINS, chainByParaId, chainsOf, NETWORK_IDS, NETWORKS } from "../src/chains"
+import { SUBSQUARE_APIS } from "../src/gov/subsquare"
 
 describe("chain registry", () => {
   it("lists each network's Relay Chain first and its parachains by ID", () => {
@@ -40,5 +41,12 @@ describe("content security policy", () => {
         expect(protocol, rpc).toBe("wss:")
         expect(permits(hostname), `${rpc} is not allowed by netlify.toml`).toBe(true)
       }
+  })
+
+  it("allows the APIs of Subsquare", () => {
+    const toml = readFileSync("netlify.toml", "utf8")
+    const connect = /connect-src 'self'([^;]*);/.exec(toml)?.[1].split(/[\s\\]+/) ?? []
+    for (const url of SUBSQUARE_APIS)
+      expect(connect, `${url} is not allowed by netlify.toml`).toContain(url)
   })
 })

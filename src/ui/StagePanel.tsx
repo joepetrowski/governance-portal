@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import type { Outcome, Stage } from "../gov/load"
 import { duration, formatBalance, percent } from "./format"
 import { AccountName } from "./AccountName"
+import { subsquareUrl } from "../gov/subsquare"
 
 const OUTCOME_LABELS: Record<Outcome, string> = {
   approved: "Passed",
@@ -204,7 +205,10 @@ export function StagePanel(props: {
       {!ended && <DepositRow stage={stage} action={props.depositAction} />}
       <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
         {ended && "Final tally: "}Aye {stage.ayes} · Nay {stage.nays} · submitted by{" "}
-        <AccountName address={stage.submitter} network={stage.network} />
+        <AccountName address={stage.submitter} network={stage.network} /> ·{" "}
+        <a className="underline" href={subsquareUrl(stage)} target="_blank" rel="noreferrer">
+          Discuss on Subsquare
+        </a>
       </p>
       {children}
     </section>

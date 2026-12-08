@@ -10,6 +10,7 @@ import { formatList } from "./format"
 import { Short } from "./Short"
 import { Prose } from "./Prose"
 import { StageNote, StagePanel } from "./StagePanel"
+import { SubsquareEditor } from "./SubsquareEditor"
 import { VotePanel } from "./VotePanel"
 import { WhitelistButton } from "./WhitelistButton"
 
@@ -53,7 +54,8 @@ function CardLink({ anchor }: { anchor: string }) {
   )
 }
 
-function FellowshipStage({ proposal, fellowshipUncertain, statuses, onVoted }: Props) {
+function FellowshipStage(props: Props) {
+  const { proposal, fellowshipUncertain, statuses, onVoted } = props
   if (proposal.fellowship)
     return (
       <StagePanel
@@ -63,6 +65,11 @@ function FellowshipStage({ proposal, fellowshipUncertain, statuses, onVoted }: P
         }
       >
         <VotePanel stage={proposal.fellowship} statuses={statuses} onVoted={onVoted} />
+        <SubsquareEditor
+          proposal={proposal}
+          stage={proposal.fellowship}
+          releaseHashes={props.releaseHashes}
+        />
       </StagePanel>
     )
   // A finished proposal shows the referenda it had, and nothing about what is still to do.
@@ -106,7 +113,7 @@ function FellowshipStage({ proposal, fellowshipUncertain, statuses, onVoted }: P
   )
 }
 
-function OpenStage({ proposal, statuses, onVoted }: Props) {
+function OpenStage({ proposal, statuses, onVoted, releaseHashes }: Props) {
   if (isFinished(proposal)) return proposal.open ? <StagePanel stage={proposal.open} /> : null
   if (proposal.open)
     return (
@@ -117,6 +124,7 @@ function OpenStage({ proposal, statuses, onVoted }: Props) {
         }
       >
         <VotePanel stage={proposal.open} statuses={statuses} onVoted={onVoted} />
+        <SubsquareEditor proposal={proposal} stage={proposal.open} releaseHashes={releaseHashes} />
       </StagePanel>
     )
   if (!proposal.whitelist) return null

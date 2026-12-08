@@ -5,10 +5,11 @@
 # Security headers for every response.
 #
 # The content security policy allows only what the page uses: its own scripts and styles, the
-# WebAssembly of the `opengov` library, the GitHub API for releases, and WebSocket connections to
-# the RPC providers listed in `src/chains.ts`. An endpoint of a provider that is not listed in
-# `connect-src` here is blocked by the browser, so keep the two in step. Inline style attributes
-# are allowed because the progress bars set their width that way.
+# WebAssembly of the `opengov` library, the GitHub API for releases, the APIs of Subsquare that
+# `src/gov/subsquare.ts` uses to set the title and description of a referendum, and WebSocket
+# connections to the RPC providers listed in `src/chains.ts`. An endpoint of a provider that is not
+# listed in `connect-src` here is blocked by the browser, so keep the two in step. Inline style
+# attributes are allowed because the progress bars set their width that way.
 [[headers]]
   for = "/*"
   [headers.values]
@@ -18,6 +19,8 @@
       style-src 'self' 'unsafe-inline'; \
       img-src 'self' data:; \
       connect-src 'self' https://api.github.com \
+        https://polkadot-api.subsquare.io https://kusama-api.subsquare.io \
+        https://collectives-api.subsquare.io \
         wss://*.polkadot.io wss://*.dwellir.com wss://*.luckyfriday.io wss://*.ibp.network \
         wss://*.onfinality.io wss://kusama.api.encointer.org wss://spectrum-03.simplystaking.xyz; \
       object-src 'none'; \
