@@ -26,7 +26,8 @@ for (const address of addresses) {
   const data = await tx.getEncodedData()
   console.log("    call", toHex(data).slice(0, 80), "…")
   const info = await assetHubApi().apis.TransactionPaymentCallApi.query_call_info(
-    tx.decodedCall,
+    // The call is typed for any chain, and the runtime API for Asset Hub's calls only.
+    tx.decodedCall as never,
     data.length,
   )
   console.log("    fee and weight", show(info))

@@ -85,7 +85,8 @@ for (const proxy of proxies.usable.slice(0, 4)) {
     const inner = proxyFailure(run.value.emitted_events)
     console.log(
       "    transaction:",
-      outer.success ? "ok" : show(outer.value.error),
+      // Only a failed call has an error, and the types do not tie it to `success`.
+      "error" in outer.value ? show(outer.value.error) : "ok",
       "| call by proxy:",
       inner ?? "ok",
     )
