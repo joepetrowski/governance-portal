@@ -562,6 +562,23 @@ describe("buildUpgrade from a release", () => {
     ).rejects.toThrow(`${file} does not match the SHA-256 digest of the release asset.`)
   })
 
+  it("reads the version from the runtime, and refuses one that the chain refuses", async () => {
+    const check = async (code: Uint8Array) => {
+      const asset = {
+        size: code.length,
+        digest: `sha256:${createHash("sha256").update(code).digest("hex")}`,
+      }
+      return buildUpgrade(lib, source(asset), "polkadot", [plan(asset)], async () => code)
+    }
+    // The tag says 2007003, but the runtime is what the chain goes by.
+    await expect(check(runtime("polkadot", LIVE_VERSION))).rejects.toThrow(
+      `${file} has version ${LIVE_VERSION}, which is not higher than the chain's ${LIVE_VERSION}.`,
+    )
+    await expect(check(runtime("kusama", LIVE_VERSION + 1))).rejects.toThrow(
+      `${file} is not a runtime of Relay Chain.`,
+    )
+  })
+
   it("refuses a chain that the release has no runtime for", async () => {
     const asset = { size: bytes.length, digest: `sha256:${sha256}` }
     await expect(

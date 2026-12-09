@@ -41,6 +41,9 @@ describe("planNote", () => {
   it("says what a release would change", () => {
     expect(planNote(plan("release", 2_007_001, 2_007_000), "release")).toBe("2007000 → 2007001")
     expect(planNote(plan("release", 2_007_001, 2_007_001), "release")).toBe("already at 2007001")
+    expect(planNote(plan("release", 2_007_001, 2_007_002), "release")).toBe(
+      "2007001, not higher than 2007002: The chain would refuse it",
+    )
     expect(planNote(plan("release", 2_007_001, null), "release")).toBe(
       "current version unknown (chain not reached) → 2007001",
     )
@@ -70,8 +73,8 @@ describe("upgradable and selectable", () => {
   it("select at first what is not known to be there, and never what the chain would refuse", () => {
     const cases: [ChainPlan, boolean, boolean][] = [
       [plan("release", 2, 1), true, true],
-      // A release that is already there can still be chosen, as before.
-      [plan("release", 1, 1), false, true],
+      [plan("release", 1, 1), false, false],
+      [plan("release", 1, 2), false, false],
       [plan("release", 2, null), true, true],
       [plan("file", 2, 1), true, true],
       [plan("file", 1, 1), false, false],

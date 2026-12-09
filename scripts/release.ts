@@ -13,6 +13,7 @@ import {
   parseTag,
   planRelease,
   publicSubmitTx,
+  refusedByChain,
 } from "../src/gov/release"
 
 const require = createRequire(import.meta.url)
@@ -39,14 +40,15 @@ for (const network of NETWORK_IDS) {
       p.currentVersion,
       "->",
       p.newVersion,
+      refusedByChain(p) ? "(not newer: left out)" : "",
     )
-  const built = await buildUpgrade(
-    lib,
-    { kind: "release", release },
-    network,
-    mine.filter((p) => p.offer !== null),
-    direct,
-  )
+  // As in the wizard, a runtime that the chain would refuse cannot be chosen.
+  const chosen = mine.filter((p) => p.offer !== null && !refusedByChain(p))
+  if (chosen.length === 0) {
+    console.log("nothing to build")
+    continue
+  }
+  const built = await buildUpgrade(lib, { kind: "release", release }, network, chosen, direct)
   console.log("proposal hash", built.proposal.hash)
   console.log("public preimage", built.calls.public_preimage_hash, built.calls.public_preimage_len)
   console.log("submission deposit", built.submissionDeposit)

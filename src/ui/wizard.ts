@@ -34,9 +34,12 @@ export function planNote(plan: ChainPlan, source: UpgradeSource["kind"]): string
   if (newVersion === null) return `${currentVersion ?? "current version unknown"} → ?${hash}`
   if (currentVersion === null)
     return `current version unknown (chain not reached) → ${newVersion}${hash}`
+  // A release of the version that a chain runs is most likely what it runs. A local runtime with
+  // the same version may well not be.
+  if (offer.from === "release" && currentVersion === newVersion)
+    return `already at ${currentVersion}`
   if (refusedByChain(plan))
     return `${newVersion}, not higher than ${currentVersion}: The chain would refuse it${hash}`
-  if (currentVersion >= newVersion) return `already at ${currentVersion}${hash}`
   return `${currentVersion} → ${newVersion}${hash}`
 }
 

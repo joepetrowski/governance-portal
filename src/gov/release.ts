@@ -187,11 +187,13 @@ export async function planLocal(runtimes: LocalRuntime[]): Promise<ChainPlan[]> 
 }
 
 /**
- * Whether the chain is known to refuse the runtime offered in a plan: a local runtime whose
- * version is not higher than the chain's. The chain then drops the upgrade when it is applied.
+ * Whether the chain is known to refuse the runtime offered in a plan: one whose version is not
+ * higher than the chain's. The chain then drops the upgrade when it is applied. The version of a
+ * release is that of its tag until the runtime is downloaded, when `buildUpgrade` reads it from
+ * the runtime itself.
  */
 export const refusedByChain = (plan: ChainPlan): boolean =>
-  plan.offer?.from === "local" &&
+  plan.offer !== null &&
   plan.newVersion !== null &&
   plan.currentVersion !== null &&
   plan.newVersion <= plan.currentVersion
@@ -445,6 +447,16 @@ export async function buildUpgrade(
         // Without a digest from GitHub, the hash listed in the release notes must vouch for it.
         throw new Error(`${file} could not be verified against the release.`)
       }
+      // The version in the tag and the file name is a convention of the releases. The chain goes
+      // by the runtime itself.
+      const declared = lib.read_runtime_version(bytes)
+      if (declared.spec_name !== CHAINS[chain].specName)
+        throw new Error(`${file} is not a runtime of ${CHAINS[chain].name}.`)
+      if (plan.currentVersion !== null && declared.spec_version <= plan.currentVersion)
+        throw new Error(
+          `${file} has version ${declared.spec_version}, which is not higher than the chain's ` +
+            `${plan.currentVersion}. The chain would refuse it.`,
+        )
       onProgress(++done, plans.length)
       return { chain, codeHash }
     }),
