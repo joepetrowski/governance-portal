@@ -45,11 +45,17 @@ vi.mock("../src/chains", async (original) => ({
   }),
 }))
 
-const { formatRuntimeHashes, parseRuntimeHashes, readRuntimeFile, readRuntimeFiles } =
-  await import("../src/gov/local")
+const {
+  formatRuntimeHashes,
+  HASHES_REQUEST,
+  parseRuntimeHashes,
+  readRuntimeFile,
+  readRuntimeFiles,
+} = await import("../src/gov/local")
 const { buildUpgrade, planLocal } = await import("../src/gov/release")
 const { applyFile } = await import("../src/gov/apply")
 const { blake2Hex } = await import("../src/gov/decode")
+const { CHAIN_IDS, CHAINS } = await import("../src/chains")
 const { shareQuery, sharedFrom } = await import("../src/ui/wizard")
 
 const LIVE_VERSION = 2_007_002
@@ -239,6 +245,54 @@ describe("parseRuntimeHashes", () => {
     expect(parseRuntimeHashes(pasted)).toEqual([
       { chain: "kusamaAssetHub", codeHash: HASH_A, specVersion: null },
       { chain: "kusama", codeHash: HASH_B, specVersion: null },
+    ])
+  })
+
+  it("reads a Markdown table, or lines in a code block, skipping what cannot be a runtime", () => {
+    const table = [
+      "| Runtime | Hash |",
+      "|---------|------|",
+      `| \`asset-hub-polkadot\` | \`${HASH_A}\` |`,
+      `| **people-polkadot** | ${HASH_B} |`,
+    ].join("\n")
+    expect(parseRuntimeHashes(table).map((r) => [r.chain, r.codeHash])).toEqual([
+      ["assetHub", HASH_A],
+      ["people", HASH_B],
+    ])
+    const block = ["Hashes of the build:", "```", `polkadot ${HASH_A}`, "```", "Done."].join("\n")
+    expect(parseRuntimeHashes(block).map((r) => r.chain)).toEqual(["relay"])
+    // A table without a runtime is still nothing.
+    expect(() => parseRuntimeHashes("| Runtime | Hash |\n|---|---|")).toThrow(
+      "Give the hash of at least one runtime.",
+    )
+  })
+
+  it("refuses, and does not skip, a line that may have been meant as a runtime", () => {
+    for (const line of [
+      // A mistyped name with a hash, or with a hash that is cut short or shortened for display.
+      `asset-hub ${HASH_A}`,
+      `assethub ${HASH_A.slice(0, -2)}`,
+      "assethub 0xabababab…abababab",
+      "assethub ababababababababab",
+      // A file that is not a runtime of a chain here.
+      "glutton_kusama_runtime.compact.compressed.wasm 0x…",
+      // The example of the instructions, copied as it is.
+      "polkadot 0x<64 hex digits>",
+    ])
+      expect(() => parseRuntimeHashes(`kusama ${HASH_B}\n${line}`), line).toThrow(
+        "Line 2 should name one runtime",
+      )
+  })
+
+  it("instructs another tool to write what it reads, naming every runtime", () => {
+    for (const chain of CHAIN_IDS) expect(HASHES_REQUEST).toContain(CHAINS[chain].runtime)
+    expect(HASHES_REQUEST).toContain("b2sum -l 256")
+    // What the instructions ask for, with real hashes in place of the example's.
+    const example = HASHES_REQUEST.slice(HASHES_REQUEST.indexOf("```"))
+    const answer = example.replace("0x<64 hex digits>", HASH_A).replace("0x<64 hex digits>", HASH_B)
+    expect(parseRuntimeHashes(answer).map((r) => [r.chain, r.codeHash])).toEqual([
+      ["relay", HASH_A],
+      ["assetHub", HASH_B],
     ])
   })
 

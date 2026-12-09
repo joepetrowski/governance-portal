@@ -115,6 +115,8 @@ const describeChain = (chain: ChainId) =>
   `${CHAINS[chain].network === "kusama" ? "Kusama" : "Polkadot"} ${CHAINS[chain].name}`
 
 const HASH = /^(?:0x)?([0-9a-fA-F]{64})$/
+/** A word that may be meant as a hash, even a wrong or shortened one, or as a file name. */
+const LIKE_A_RUNTIME = /^0x|[0-9a-f]{16}|\.wasm$/i
 /**
  * A runtime file of a release, such as
  * `asset-hub-polkadot_runtime-v2007003.compact.compressed.wasm`.
@@ -145,18 +147,24 @@ function chainNamed(word: string): ChainId | undefined {
  * Read runtime hashes, given as text: one runtime on each line, named as in Fellowship releases
  * (such as `asset-hub-polkadot`), by its file name there, or by the file name of a local build
  * (such as `asset_hub_polkadot_runtime.compact.compressed.wasm`), with its Blake2-256 hash, in
- * either order. The output of `b2sum -l 256 *.compact.compressed.wasm` is such text. Empty lines
- * are skipped. Throws on a line that does not name exactly one chain and give exactly one hash, if
- * a chain is named twice, and if a hash is given twice.
+ * either order. The output of `b2sum -l 256 *.compact.compressed.wasm` is such text, and so is a
+ * Markdown table of names and hashes.
+ *
+ * A line that cannot be meant as a runtime is skipped: an empty one, or one with no name of a
+ * runtime and nothing like a hash or a file name, such as the header of a table. Throws on any
+ * other line that does not name exactly one chain and give exactly one hash, so that a mistyped
+ * name or hash is not dropped without a word. Throws as well if a chain is named twice, and if a
+ * hash is given twice.
  */
 export function parseRuntimeHashes(text: string): LocalRuntime[] {
   const runtimes: LocalRuntime[] = []
   const lines = text.split(/\r?\n/)
   lines.forEach((line, i) => {
     const words = line.split(/[\s,;:|"'`*=]+/).filter((word) => word !== "")
-    if (words.length === 0) return
     const hashes = words.flatMap((word) => HASH.exec(word)?.[1] ?? [])
     const chains = words.flatMap((word) => chainNamed(word) ?? [])
+    if (hashes.length === 0 && chains.length === 0 && !words.some((w) => LIKE_A_RUNTIME.test(w)))
+      return
     if (hashes.length !== 1 || chains.length !== 1 || words.length !== 2)
       throw new Error(
         `Line ${i + 1} should name one runtime, such as asset-hub-polkadot or its file name, ` +
@@ -167,6 +175,36 @@ export function parseRuntimeHashes(text: string): LocalRuntime[] {
   if (runtimes.length === 0) throw new Error("Give the hash of at least one runtime.")
   return onePerChain(runtimes)
 }
+
+/** The names of all runtimes in releases, as a list joined with "or". */
+const RUNTIME_NAMES = new Intl.ListFormat("en-US", { type: "disjunction" }).format(
+  CHAIN_IDS.map((id) => CHAINS[id].runtime),
+)
+
+/**
+ * Instructions for another tool, such as an assistant that builds the runtimes, to write their
+ * hashes as text that `parseRuntimeHashes` reads.
+ */
+export const HASHES_REQUEST = [
+  "List the hashes of the runtimes in this build, in the form that the Polkadot Governance " +
+    "Portal reads. Write one line for each runtime, with nothing else on it: the name of the " +
+    "runtime, a space, and its hash.",
+  "",
+  "- The name is that of the runtime in polkadot-fellows/runtimes releases, one of " +
+    `${RUNTIME_NAMES}.`,
+  "- The hash is the BLAKE2b-256 hash of the compressed runtime file, the one that ends in " +
+    "`.compact.compressed.wasm`, as `b2sum -l 256 <file>` computes it. It is the code hash that " +
+    "the chain authorizes, so do not hash the uncompressed Wasm. Write it in full, in lowercase " +
+    "hex with a 0x prefix.",
+  "- Leave out the runtimes that this build does not change.",
+  "",
+  "Put the lines in one code block, and add no header. For example:",
+  "",
+  "```",
+  "polkadot 0x<64 hex digits>",
+  "asset-hub-polkadot 0x<64 hex digits>",
+  "```",
+].join("\n")
 
 /** Runtimes as text that `parseRuntimeHashes` reads, one `name hash` pair to a line. */
 export const formatRuntimeHashes = (runtimes: LocalRuntime[]): string =>

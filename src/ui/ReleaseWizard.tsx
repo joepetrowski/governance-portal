@@ -18,7 +18,12 @@ import {
   publicSubmitTx,
   type UpgradeSource,
 } from "../gov/release"
-import { type LocalRuntime, parseRuntimeHashes, readRuntimeFiles } from "../gov/local"
+import {
+  HASHES_REQUEST,
+  type LocalRuntime,
+  parseRuntimeHashes,
+  readRuntimeFiles,
+} from "../gov/local"
 import type { AccountStatus } from "../gov/votes"
 import { useWallet } from "../wallet"
 import { CallTree } from "./CallTree"
@@ -596,6 +601,7 @@ function LocalRuntimes(props: {
   onHashes: () => void
 }) {
   const { text } = props
+  const [copied, setCopied] = useState(false)
   return (
     <div className="mt-3 space-y-3 rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-800">
       <div>
@@ -633,8 +639,34 @@ function LocalRuntimes(props: {
         <p className="mt-0.5 text-zinc-600 dark:text-zinc-400">
           One runtime to a line: its name as in releases, such as <code>asset-hub-polkadot</code>,
           or its file name in a release or a local build, and its Blake2-256 hash.{" "}
-          <code>b2sum -l 256 *.compact.compressed.wasm</code> gives them in this form.
+          <code>b2sum -l 256 *.compact.compressed.wasm</code> gives them in this form, and a table
+          of names and hashes will do too.
         </p>
+        <details className="mt-2">
+          <summary className="cursor-pointer text-zinc-700 dark:text-zinc-300">
+            Instructions for another tool
+          </summary>
+          <p className="mt-1 text-zinc-600 dark:text-zinc-400">
+            Give these to the tool that builds the runtimes, such as an assistant, for it to write
+            the hashes in this form.{" "}
+            <button
+              type="button"
+              className="font-medium underline"
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(HASHES_REQUEST)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false))
+              }
+            >
+              Copy instructions
+            </button>
+            <span role="status">{copied && " Instructions copied."}</span>
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded-md bg-zinc-100 p-3 text-xs whitespace-pre-wrap dark:bg-zinc-800">
+            {HASHES_REQUEST}
+          </pre>
+        </details>
         <textarea
           id="local-runtime-hashes"
           className={`${field} mt-2 w-full font-mono`}
