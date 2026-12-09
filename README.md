@@ -33,11 +33,14 @@ The portal:
   with the current runtimes. Both need an RPC node that keeps
   old state, since a chain drops the call and tally of a referendum when it ends.
 - Builds system upgrade proposals from a Fellowship release in a release wizard, using
-  [`opengov`](https://github.com/joepetrowski/opengov-cli).
+  [`opengov`](https://github.com/joepetrowski/opengov-cli). Runtimes that are in no release, such
+  as a fix that should not be public before it is enacted, can be given as local files, which are
+  read in the browser and not uploaded, or as hashes. A link to share carries the hashes.
 - Creates referenda, and gives a link to share for those that a user cannot create (e.g., if they
   are not a Fellow of sufficient rank).
 - Decodes proposals across all chains to show what each one does.
-- Prompts to apply an authorized upgrade when one is pending.
+- Prompts to apply an authorized upgrade when one is pending, from the release or from a local
+  file.
 - Prompts to clear votes and locks on a connected account.
 
 ## Design
@@ -54,6 +57,11 @@ The portal is a static site and does not store any information specific to users
 live chain state and does not index data itself or rely on API calls to third-party indexers. It
 uses GitHub's API to download runtime build artifacts. It hashes each Wasm blob and compares the
 hash to the release notes, but it does not build the blob from source.
+
+Runtimes that are in no release are checked less. A local runtime file is hashed in the browser,
+and its chain and version are read from the runtime itself, but nothing tells whether it is the
+build that it should be. A runtime given by its hash alone, pasted or in a shared link, is not
+checked at all, and the page says so.
 
 The portal is not a discussion forum. It follows active referenda, and keeps one that has ended in
 view for 24 hours, or for as long as someone holds a link to it. Discussion happens on Subsquare.

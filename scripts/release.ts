@@ -35,17 +35,16 @@ for (const network of NETWORK_IDS) {
     console.log(
       "  ",
       p.chain,
-      p.file,
-      p.asset ? "found" : "MISSING",
+      p.offer?.from === "release" ? `${p.offer.file} found` : "MISSING",
       p.currentVersion,
       "->",
       p.newVersion,
     )
   const built = await buildUpgrade(
     lib,
-    release,
+    { kind: "release", release },
     network,
-    mine.filter((p) => p.asset),
+    mine.filter((p) => p.offer !== null),
     direct,
   )
   console.log("proposal hash", built.proposal.hash)

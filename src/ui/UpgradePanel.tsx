@@ -1,10 +1,11 @@
 import { useState } from "react"
 import { CHAINS, NETWORKS, RELAY_BLOCK_MS } from "../chains"
-import { applyUpgrade, type ChainUpgrade } from "../gov/apply"
+import { applyFile, applyUpgrade, type ChainUpgrade } from "../gov/apply"
 import type { ReleaseHashes } from "../gov/versions"
 import { formatDateTime, shortHex } from "./format"
 import { Short } from "./Short"
-import { choice, useSubmit } from "./tx"
+import { loadOpengov } from "./opengov"
+import { choice, type TxEvents, useSubmit } from "./tx"
 import { TxStatus } from "./TxStatus"
 import { errorMessage } from "../util"
 
@@ -18,21 +19,22 @@ function UpgradeRow(props: {
 }) {
   const { upgrade } = props
   const { state, busy, follow } = useSubmit(props.onApplied)
-  const [preparing, setPreparing] = useState(false)
+  // What is being prepared before the transaction is submitted, if anything.
+  const [preparing, setPreparing] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { name, network } = CHAINS[upgrade.chain]
   const tag = props.releaseHashes?.[upgrade.codeHash]
   const what = tag ? `version ${tag.slice(1)}` : `runtime ${shortHex(upgrade.codeHash)}`
 
-  const apply = async () => {
-    setPreparing(true)
+  const apply = async (doing: string, submit: () => Promise<TxEvents>) => {
+    setPreparing(doing)
     setError(null)
     try {
-      follow(await applyUpgrade(upgrade, props.releaseHashes ?? {}))
+      follow(await submit())
     } catch (e) {
       setError(errorMessage(e))
     }
-    setPreparing(false)
+    setPreparing(null)
   }
 
   return (
@@ -57,27 +59,58 @@ function UpgradeRow(props: {
             {upgrade.state === "authorized" &&
               !tag &&
               (props.releaseHashes
-                ? " This runtime is not in a recent release, so it cannot be applied from here."
-                : " The releases could not be read, so it cannot be applied from here for now.")}
+                ? " This runtime is not in a recent release. "
+                : " The releases are not read yet. ") +
+                "To apply it from here, choose its file, which is checked against the authorized " +
+                "hash."}
           </p>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             Code hash <Short value={upgrade.codeHash} />
           </p>
         </div>
-        {upgrade.state === "authorized" && tag && (
+        {upgrade.state === "authorized" && (
           <div className="flex flex-col items-end">
-            <button
-              type="button"
-              disabled={busy || preparing}
-              className={choice(true)}
-              onClick={() => void apply()}
-            >
-              Apply upgrade
-            </button>
+            {tag ? (
+              <button
+                type="button"
+                disabled={busy || preparing !== null}
+                className={choice(true)}
+                onClick={() =>
+                  void apply("Downloading and checking the runtime…", () =>
+                    applyUpgrade(upgrade, props.releaseHashes ?? {}),
+                  )
+                }
+              >
+                Apply upgrade
+              </button>
+            ) : (
+              <label
+                className={`cursor-pointer focus-within:ring-2 focus-within:ring-zinc-400 has-disabled:cursor-default has-disabled:opacity-50 ${choice(true)}`}
+              >
+                Apply from a file
+                <input
+                  type="file"
+                  accept=".wasm"
+                  className="sr-only"
+                  disabled={busy || preparing !== null}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    // Choosing the same file again is a new choice.
+                    e.target.value = ""
+                    if (file)
+                      void apply("Checking the runtime…", async () =>
+                        applyFile(
+                          await loadOpengov(),
+                          upgrade,
+                          new Uint8Array(await file.arrayBuffer()),
+                        ),
+                      )
+                  }}
+                />
+              </label>
+            )}
             {preparing && (
-              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-                Downloading and checking the runtime…
-              </p>
+              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{preparing}</p>
             )}
             {error && (
               <p role="alert" className="mt-2 text-xs text-red-700 dark:text-red-400">

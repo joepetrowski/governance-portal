@@ -15,7 +15,7 @@ import {
 } from "../chains"
 import { orNothing } from "../util"
 import { blake2Hex } from "./decode"
-import { type FetchAsset, fetchAssetViaProxy } from "./release"
+import { type FetchAsset, fetchAssetViaProxy, type OpengovLib } from "./release"
 import type { ReleaseHashes } from "./versions"
 
 const READ_TIMEOUT_MS = 15_000
@@ -33,6 +33,11 @@ export interface ChainUpgrade {
   state: "authorized" | "scheduled"
   /** For a scheduled upgrade, the Relay Chain block at which it is expected to enact. */
   enactsAt: number | null
+  /**
+   * For an authorized upgrade, whether the chain checks the name and version of the runtime when
+   * it is given: true unless it was authorized with `System.authorize_upgrade_without_checks`.
+   */
+  checkVersion: boolean
   /** Relay Chain block at which this was read. */
   now: number
 }
@@ -58,7 +63,14 @@ export async function loadChainUpgrades(network: Network): Promise<ChainUpgrade[
     const found: ChainUpgrade[] = []
     const authorizedHash = authorized?.code_hash
     if (authorizedHash)
-      found.push({ chain, codeHash: authorizedHash, state: "authorized", enactsAt: null, now })
+      found.push({
+        chain,
+        codeHash: authorizedHash,
+        state: "authorized",
+        enactsAt: null,
+        checkVersion: authorized.check_version,
+        now,
+      })
     const scheduledHash = futureHash
     if (scheduledHash)
       found.push({
@@ -66,6 +78,7 @@ export async function loadChainUpgrades(network: Network): Promise<ChainUpgrade[
         codeHash: scheduledHash,
         state: "scheduled",
         enactsAt: futureAt ?? null,
+        checkVersion: true,
         now,
       })
     return found
@@ -96,6 +109,44 @@ export async function applyUpgrade(
   const code = await fetchAsset(tag, runtimeFileName(upgrade.chain, tag))
   if (blake2Hex(code) !== upgrade.codeHash)
     throw new Error("The downloaded runtime does not have the authorized hash.")
+  return submitCode(upgrade, code)
+}
+
+/**
+ * Hand the chain a runtime from a local file, for an upgrade whose runtime is in no release, in a
+ * transaction without a signature. Returns the events of the transaction.
+ *
+ * The file is only submitted if it hashes to what the chain authorized, and if the chain would
+ * accept it. Unless the upgrade was authorized without checks, its `spec_name` must be the
+ * chain's, and its `spec_version` higher than the chain's. Otherwise the chain drops the upgrade,
+ * in a transaction that succeeds all the same.
+ */
+export async function applyFile(lib: OpengovLib, upgrade: ChainUpgrade, code: Uint8Array) {
+  if (blake2Hex(code) !== upgrade.codeHash)
+    throw new Error("This file is not the authorized runtime: Its hash is different.")
+  // The chain checks neither, and the hash already ties the file to what was authorized.
+  if (!upgrade.checkVersion) return submitCode(upgrade, code)
+  const declared = lib.read_runtime_version(code)
+  const live = await timeout(systemApi(upgrade.chain).constants.System.Version())
+  if (!live)
+    throw new Error(
+      `The version of ${CHAINS[upgrade.chain].name} could not be read to check the runtime ` +
+        "against. Try again shortly.",
+    )
+  if (declared.spec_name !== live.spec_name)
+    throw new Error(
+      "The authorized runtime is not one of this chain, so the chain would refuse it and drop " +
+        "the upgrade.",
+    )
+  if (declared.spec_version <= live.spec_version)
+    throw new Error(
+      `The authorized runtime has version ${declared.spec_version}, which is not higher than the ` +
+        `chain's ${live.spec_version}, so the chain would refuse it and drop the upgrade.`,
+    )
+  return submitCode(upgrade, code)
+}
+
+async function submitCode(upgrade: ChainUpgrade, code: Uint8Array) {
   const tx = systemApi(upgrade.chain).tx.System.apply_authorized_upgrade({ code })
   return getClient(upgrade.chain).submitAndWatch(await tx.getBareTx())
 }

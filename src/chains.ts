@@ -89,9 +89,19 @@ interface ChainConfig {
   rpcs: string[]
   /** Runtime name as used in Fellowship release artifacts. */
   runtime: string
+  /**
+   * `spec_name` of the chain's runtime. An upgrade cannot change it: The chain refuses a runtime
+   * that declares another. A test checks it against the bundled metadata.
+   */
+  specName: string
+  /**
+   * Name of the runtime's crate in `polkadot-fellows/runtimes`. A local build names its runtime
+   * file after it, such as `asset_hub_polkadot_runtime.compact.compressed.wasm`.
+   */
+  crate: string
 }
 
-/** Name, parachain ID, endpoints, and runtime name of every chain in the system. */
+/** Name, parachain ID, endpoints, and runtime names of every chain in the system. */
 export const CHAINS: Record<ChainId, ChainConfig> = {
   relay: {
     network: "polkadot",
@@ -104,6 +114,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
       "wss://polkadot-rpc.polkadot.io",
     ],
     runtime: "polkadot",
+    specName: "polkadot",
+    crate: "polkadot-runtime",
   },
   assetHub: {
     network: "polkadot",
@@ -115,6 +127,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
       "wss://asset-hub-polkadot-rpc.dwellir.com",
     ],
     runtime: "asset-hub-polkadot",
+    specName: "statemint",
+    crate: "asset-hub-polkadot-runtime",
   },
   collectives: {
     network: "polkadot",
@@ -125,6 +139,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
       "wss://sys.ibp.network/collectives-polkadot",
     ],
     runtime: "collectives-polkadot",
+    specName: "collectives",
+    crate: "collectives-polkadot-runtime",
   },
   bridgeHub: {
     network: "polkadot",
@@ -132,6 +148,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1002,
     rpcs: ["wss://polkadot-bridge-hub-rpc.polkadot.io", "wss://sys.ibp.network/bridgehub-polkadot"],
     runtime: "bridge-hub-polkadot",
+    specName: "bridge-hub-polkadot",
+    crate: "bridge-hub-polkadot-runtime",
   },
   people: {
     network: "polkadot",
@@ -139,6 +157,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1004,
     rpcs: ["wss://polkadot-people-rpc.polkadot.io", "wss://sys.ibp.network/people-polkadot"],
     runtime: "people-polkadot",
+    specName: "people-polkadot",
+    crate: "people-polkadot-runtime",
   },
   coretime: {
     network: "polkadot",
@@ -146,6 +166,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1005,
     rpcs: ["wss://polkadot-coretime-rpc.polkadot.io", "wss://sys.ibp.network/coretime-polkadot"],
     runtime: "coretime-polkadot",
+    specName: "coretime-polkadot",
+    crate: "coretime-polkadot-runtime",
   },
   bulletin: {
     network: "polkadot",
@@ -157,6 +179,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
       "wss://spectrum-03.simplystaking.xyz",
     ],
     runtime: "bulletin-polkadot",
+    specName: "bulletin-polkadot",
+    crate: "bulletin-polkadot-runtime",
   },
   kusama: {
     network: "kusama",
@@ -168,6 +192,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
       "wss://rpc-kusama.luckyfriday.io",
     ],
     runtime: "kusama",
+    specName: "kusama",
+    crate: "staging-kusama-runtime",
   },
   kusamaAssetHub: {
     network: "kusama",
@@ -179,6 +205,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
       "wss://asset-hub-kusama-rpc.n.dwellir.com",
     ],
     runtime: "asset-hub-kusama",
+    specName: "statemine",
+    crate: "asset-hub-kusama-runtime",
   },
   kusamaEncointer: {
     network: "kusama",
@@ -186,6 +214,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1001,
     rpcs: ["wss://kusama.api.encointer.org", "wss://sys.ibp.network/encointer-kusama"],
     runtime: "encointer-kusama",
+    specName: "encointer-parachain",
+    crate: "encointer-kusama-runtime",
   },
   kusamaBridgeHub: {
     network: "kusama",
@@ -193,6 +223,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1002,
     rpcs: ["wss://kusama-bridge-hub-rpc.polkadot.io", "wss://sys.ibp.network/bridgehub-kusama"],
     runtime: "bridge-hub-kusama",
+    specName: "bridge-hub-kusama",
+    crate: "bridge-hub-kusama-runtime",
   },
   kusamaPeople: {
     network: "kusama",
@@ -200,6 +232,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1004,
     rpcs: ["wss://kusama-people-rpc.polkadot.io", "wss://sys.ibp.network/people-kusama"],
     runtime: "people-kusama",
+    specName: "people-kusama",
+    crate: "people-kusama-runtime",
   },
   kusamaCoretime: {
     network: "kusama",
@@ -207,6 +241,8 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1005,
     rpcs: ["wss://kusama-coretime-rpc.polkadot.io", "wss://sys.ibp.network/coretime-kusama"],
     runtime: "coretime-kusama",
+    specName: "coretime-kusama",
+    crate: "coretime-kusama-runtime",
   },
 }
 

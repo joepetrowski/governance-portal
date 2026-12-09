@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs"
+import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
+import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
 import { describe, expect, it } from "vitest"
 import { CHAIN_IDS, CHAINS, chainByParaId, chainsOf, NETWORK_IDS, NETWORKS } from "../src/chains"
 import { SUBSQUARE_APIS } from "../src/gov/subsquare"
@@ -23,6 +25,23 @@ describe("chain registry", () => {
 
   it("has an endpoint for every chain", () => {
     for (const chain of CHAIN_IDS) expect(CHAINS[chain].rpcs.length).toBeGreaterThan(0)
+  })
+
+  it("names the runtime of every chain as its bundled metadata does", () => {
+    for (const chain of CHAIN_IDS) {
+      const metadata = unifyMetadata(decAnyMetadata(readFileSync(`.papi/metadata/${chain}.scale`)))
+      const version = metadata.pallets
+        .find((pallet) => pallet.name === "System")
+        ?.constants.find((constant) => constant.name === "Version")
+      expect(version, chain).toBeDefined()
+      const decoded = getDynamicBuilder(getLookupFn(metadata))
+        .buildConstant("System", "Version")
+        .dec(version!.value) as { spec_name: string }
+      expect(decoded.spec_name, chain).toBe(CHAINS[chain].specName)
+    }
+    // Every runtime has a name of its own, so that a runtime file belongs to one chain only.
+    const names = CHAIN_IDS.map((chain) => CHAINS[chain].specName)
+    expect(new Set(names).size).toBe(names.length)
   })
 })
 

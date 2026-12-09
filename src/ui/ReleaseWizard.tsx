@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { type FellowshipActor, useFellowship } from "../actor"
-import { CHAINS, type ChainId, chainsOf, type Network, NETWORK_IDS, NETWORKS } from "../chains"
+import { CHAINS, type ChainId, type Network, NETWORK_IDS, NETWORKS } from "../chains"
 import type { Proposal, Snapshot, Stage } from "../gov/load"
 import {
   type BuiltUpgrade,
@@ -13,10 +13,12 @@ import {
   fetchAssetViaProxy,
   fetchRelease,
   parseTag,
+  planLocal,
   planRelease,
   publicSubmitTx,
-  type Release,
+  type UpgradeSource,
 } from "../gov/release"
+import { type LocalRuntime, parseRuntimeHashes, readRuntimeFiles } from "../gov/local"
 import type { AccountStatus } from "../gov/votes"
 import { useWallet } from "../wallet"
 import { CallTree } from "./CallTree"
@@ -27,22 +29,28 @@ import { flowActive, flowSubmitted, useFlow } from "./flows"
 import { FlowStatus } from "./FlowStatus"
 import { OpenReferendum } from "./OpenReferendum"
 import { choice, type Submittable } from "./tx"
+import {
+  planNote,
+  preselectFor,
+  selectable,
+  shareQuery,
+  sharedFrom,
+  upgradable,
+  upgradeName,
+} from "./wizard"
 import { errorMessage } from "../util"
 
 const field =
   "rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
 
-type Loaded = { release: Release; plans: ChainPlan[] }
-
-/** A chain is offered for upgrade when the release has its runtime and it is not already there. */
-const upgradable = (plan: ChainPlan) =>
-  plan.asset !== null && (plan.currentVersion === null || plan.currentVersion < plan.newVersion)
-
-function planNote(plan: ChainPlan): string {
-  if (!plan.asset) return "not in this release"
-  if (plan.currentVersion === null) return "current version unknown (chain not reached)"
-  if (plan.currentVersion >= plan.newVersion) return `already at ${plan.currentVersion}`
-  return `${plan.currentVersion} → ${plan.newVersion}`
+/** The runtimes to choose from, and where they come from. */
+type Loaded = {
+  source: UpgradeSource
+  plans: ChainPlan[]
+  /** Whether they were given by the link that opened the page, not by the visitor. */
+  fromLink: boolean
+  /** For hashes that the visitor gave, the text that they were read from. */
+  text?: string
 }
 
 /**
@@ -123,25 +131,11 @@ function SubmitStep(props: {
   )
 }
 
-/** Address of this page that reopens the wizard on the same release, network, and chains. */
+/** Address of this page that reopens the wizard on the same upgrade. */
 function shareLink(built: BuiltUpgrade): string {
   const url = new URL(window.location.href)
-  url.search = new URLSearchParams({
-    release: built.tag,
-    network: built.network,
-    chains: built.runtimes.map((r) => r.chain).join(","),
-  }).toString()
+  url.search = shareQuery(built)
   return url.toString()
-}
-
-/** The release, network, and chains named in this page's address, if it is a shared link. */
-function sharedSelection(): { tag: string; network: Network; chains: ChainId[] } | null {
-  const params = new URLSearchParams(window.location.search)
-  const tag = parseTag(params.get("release") ?? "")
-  const network = NETWORK_IDS.find((n) => n === params.get("network"))
-  if (!tag || !network) return null
-  const named = (params.get("chains") ?? "").split(",")
-  return { tag, network, chains: chainsOf(network).filter((c) => named.includes(c)) }
 }
 
 /** The proposal that already carries a built upgrade's call, matched by the whitelisted hash. */
@@ -218,7 +212,7 @@ function AllFellowship(props: {
   )
     return null
   const names = props.builts.map((b) => NETWORKS[b.network].name)
-  const versions = props.builts.map((b) => `${NETWORKS[b.network].name} to ${b.tag}`)
+  const versions = props.builts.map((b) => `${NETWORKS[b.network].name} to ${upgradeName(b)}`)
   return (
     <SubmitStep
       title={`Fellowship referenda for ${formatList(names)}`}
@@ -257,6 +251,8 @@ function Result(props: {
   // The same upgrade may already be on its way: Referenda are matched by the whitelisted hash.
   const existing = existingFor(built, props.snapshot.proposals)
   const names = built.runtimes.map((r) => CHAINS[r.chain].name)
+  const upgradeOf = `the upgrade of ${NETWORKS[network].name} to ${upgradeName(built)}`
+  const runtimesWere = names.length === 1 ? "runtime was" : "runtimes were"
 
   const { sent } = useContext(SentContext)
   const { actor } = useFellowship()
@@ -286,12 +282,20 @@ function Result(props: {
   return (
     <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800">
       <h4 className="font-semibold">
-        Runtime upgrade of {names.length === 1 ? names[0] : `${names.length} chains`} to {built.tag}
+        Runtime upgrade of {names.length === 1 ? names[0] : `${names.length} chains`} to{" "}
+        {upgradeName(built)}
       </h4>
       <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-        Authorizes {names.length === 1 ? "a new runtime" : "new runtimes"} on {formatList(names)}.
-        The {names.length === 1 ? "runtime was" : "runtimes were"} downloaded and hashed in this
-        browser, and the calls below were checked against the live chains.
+        {`Authorizes ${names.length === 1 ? "a new runtime" : "new runtimes"} on ` +
+          `${formatList(names)}. `}
+        {built.source === "release"
+          ? `The ${runtimesWere} downloaded and hashed in this browser, and the calls below were ` +
+            "checked against the live chains."
+          : built.source === "files"
+            ? `The ${runtimesWere} read from local files and hashed in this browser, and the ` +
+              "calls below were checked against the live chains."
+            : "The calls below were checked against the live chains. The runtimes are given by " +
+              "their hashes alone, so nothing here shows what they are."}
       </p>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <SubmitStep
@@ -303,7 +307,7 @@ function Result(props: {
               : "On Collectives, for the Fellowship to whitelist the upgrade."
           }
           flowKey={`fellowship:${built.proposal.hash}`}
-          flowTitle={`Fellowship referendum for the upgrade of ${NETWORKS[network].name} to ${built.tag}`}
+          flowTitle={`Fellowship referendum for ${upgradeOf}`}
           body="fellowship"
           network="polkadot"
           status={actor?.status}
@@ -320,7 +324,7 @@ function Result(props: {
             "Notes the preimage if it is not on chain yet."
           }
           flowKey={`open:${network}:${built.proposal.hash}`}
-          flowTitle={`Public referendum for the upgrade of ${NETWORKS[network].name} to ${built.tag}`}
+          flowTitle={`Public referendum for ${upgradeOf}`}
           body="open"
           network={network}
           reserves={built.submissionDeposit}
@@ -332,8 +336,11 @@ function Result(props: {
       </div>
       <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
         The two referenda are independent: Different accounts can submit them, in either order.
-        Whoever builds the same release and chains gets the same call, so you can submit one and
-        send this link to someone who can submit the other.{" "}
+        {built.tag === null
+          ? " Whoever builds from the same hashes gets the same call, so you can submit one and " +
+            "send this link, which carries the hashes, to someone who can submit the other. "
+          : " Whoever builds the same release and chains gets the same call, so you can submit " +
+            "one and send this link to someone who can submit the other. "}
         <button
           type="button"
           className="font-medium underline"
@@ -381,7 +388,7 @@ function Result(props: {
   )
 }
 
-/** The chains of one network in a release: which to upgrade, and the referenda once built. */
+/** The chains of one network in an upgrade: which to upgrade, and the referenda once built. */
 function NetworkUpgrade(props: {
   network: Network
   loaded: Loaded
@@ -400,7 +407,7 @@ function NetworkUpgrade(props: {
       new Set(
         plans
           .filter((p) => (props.preselect ? props.preselect.includes(p.chain) : upgradable(p)))
-          .filter((p) => p.asset !== null)
+          .filter(selectable)
           .map((p) => p.chain),
       ),
   )
@@ -413,7 +420,7 @@ function NetworkUpgrade(props: {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // A build that finishes after the release was changed belongs to a section that is gone, and
+  // A build that finishes after the runtimes were changed belongs to a section that is gone, and
   // must not be reported as built.
   // The flag is set again on every mount: In development, React mounts a component twice.
   const mounted = useRef(true)
@@ -427,15 +434,17 @@ function NetworkUpgrade(props: {
   const build = async () => {
     setBuilt(null)
     setError(null)
-    setBusy("Downloading runtimes…")
+    const release = loaded.source.kind === "release"
+    setBusy(release ? "Downloading runtimes…" : "Building referenda…")
     try {
       const result = await buildUpgrade(
         await loadOpengov(),
-        loaded.release,
+        loaded.source,
         network,
         plans.filter((p) => selected.has(p.chain)),
         fetchAssetViaProxy,
-        (done, total) => setBusy(`Downloading and hashing runtimes: ${done} of ${total}…`),
+        (done, total) =>
+          release && setBusy(`Downloading and hashing runtimes: ${done} of ${total}…`),
       )
       if (!mounted.current) return
       setBuilt(result)
@@ -462,12 +471,12 @@ function NetworkUpgrade(props: {
               <input
                 type="checkbox"
                 checked={selected.has(plan.chain)}
-                disabled={!plan.asset || busy !== null}
+                disabled={!selectable(plan) || busy !== null}
                 onChange={() => toggle(plan.chain)}
               />
               <span className="w-28 font-medium">{CHAINS[plan.chain].name}</span>
               <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
-                {planNote(plan)}
+                {planNote(plan, loaded.source.kind)}
               </span>
             </label>
           </li>
@@ -503,25 +512,166 @@ function NetworkUpgrade(props: {
   )
 }
 
-async function readRelease(tag: string): Promise<Loaded> {
+async function readRelease(tag: string, fromLink = false): Promise<Loaded> {
   const [opengov, release] = await Promise.all([loadOpengov(), fetchRelease(tag)])
-  return { release, plans: await planRelease(opengov, release) }
+  return {
+    source: { kind: "release", release },
+    plans: await planRelease(opengov, release),
+    fromLink,
+  }
+}
+
+async function readLocal(
+  kind: "files" | "hashes",
+  reading: Promise<LocalRuntime[]>,
+  fromLink = false,
+): Promise<Loaded> {
+  return { source: { kind }, plans: await planLocal(await reading), fromLink }
+}
+
+/** Each loading of runtimes counts up, so that the sections built for earlier ones start afresh. */
+let loads = 0
+
+/**
+ * Where the runtimes come from, above the chains to choose: the release, or a note on the local
+ * runtimes and how far they can be trusted.
+ */
+function SourceNote(props: { loaded: Loaded }) {
+  const { source, fromLink } = props.loaded
+  const choose = (
+    <span className="text-zinc-500 dark:text-zinc-400">
+      {" "}
+      · each network is upgraded by its own referenda; choose the chains
+    </span>
+  )
+  if (source.kind === "release")
+    return (
+      <p className="text-sm">
+        <a
+          className="font-medium underline"
+          href={source.release.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Release {source.release.tag}
+        </a>
+        {choose}
+      </p>
+    )
+  if (source.kind === "files")
+    return (
+      <p className="text-sm">
+        <span className="font-medium">Local runtime files</span>
+        {choose}
+        <span className="mt-1 block text-zinc-600 dark:text-zinc-400">
+          The files were read in this browser and not sent anywhere. The chain and version of each
+          were read from the runtime itself, and the chain checks both when the runtime is applied.
+        </span>
+      </p>
+    )
+  return (
+    <p className="text-sm">
+      <span className="font-medium">Runtime hashes</span>
+      {choose}
+      <span className="mt-1 block text-amber-800 dark:text-amber-300">
+        {fromLink ? "These hashes come from the link that opened this page. " : ""}
+        Nothing here can tell what runtimes they belong to. Compare them with the hashes of the
+        build before you submit. The full hashes are under “What it does” once the referenda are
+        built. Choosing the runtime files instead checks them, and builds the same call.
+      </span>
+    </p>
+  )
 }
 
 /**
- * From a Fellowship runtimes release to the referenda that enact it, for each network. A link made
- * by the wizard reopens it on the same release, network, and chains.
+ * Runtimes that are in no release, such as a local build of a fix that should not be public yet:
+ * files, or their hashes.
+ */
+function LocalRuntimes(props: {
+  busy: boolean
+  onFiles: (files: File[]) => void
+  /** The hashes as the visitor types them. */
+  text: string
+  onText: (text: string) => void
+  onHashes: () => void
+}) {
+  const { text } = props
+  return (
+    <div className="mt-3 space-y-3 rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-800">
+      <div>
+        <label className="block font-medium" htmlFor="local-runtime-files">
+          Runtime files
+        </label>
+        <p className="mt-0.5 text-zinc-600 dark:text-zinc-400">
+          The <code>.compact.compressed.wasm</code> files of the build. They are read and hashed in
+          this browser and not sent anywhere, and the chain of each is read from the runtime.
+        </p>
+        <input
+          id="local-runtime-files"
+          type="file"
+          multiple
+          accept=".wasm"
+          disabled={props.busy}
+          className="mt-2 block text-sm text-zinc-600 file:mr-3 file:rounded-md file:border file:border-zinc-300 file:bg-transparent file:px-3 file:py-1 file:text-sm file:font-medium file:text-zinc-900 hover:file:bg-zinc-100 dark:text-zinc-400 dark:file:border-zinc-700 dark:file:text-zinc-100 dark:hover:file:bg-zinc-800"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? [])
+            // Choosing the same files again is a new choice.
+            e.target.value = ""
+            if (files.length > 0) props.onFiles(files)
+          }}
+        />
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!props.busy && text.trim() !== "") props.onHashes()
+        }}
+      >
+        <label className="block font-medium" htmlFor="local-runtime-hashes">
+          Or runtime hashes
+        </label>
+        <p className="mt-0.5 text-zinc-600 dark:text-zinc-400">
+          One runtime to a line: its name as in releases, such as <code>asset-hub-polkadot</code>,
+          or its file name in a release or a local build, and its Blake2-256 hash.{" "}
+          <code>b2sum -l 256 *.compact.compressed.wasm</code> gives them in this form.
+        </p>
+        <textarea
+          id="local-runtime-hashes"
+          className={`${field} mt-2 w-full font-mono`}
+          rows={4}
+          spellCheck={false}
+          placeholder="asset-hub-polkadot 0x…"
+          value={text}
+          onChange={(e) => props.onText(e.target.value)}
+        />
+        <button
+          type="submit"
+          disabled={props.busy || text.trim() === ""}
+          className={`mt-2 ${choice(true)}`}
+        >
+          Use hashes
+        </button>
+      </form>
+    </div>
+  )
+}
+
+/**
+ * From a Fellowship runtimes release, or from local runtimes, to the referenda that enact it, for
+ * each network. A link made by the wizard reopens it on the same upgrade.
  */
 export function ReleaseWizard(props: {
   snapshot: Snapshot
   statuses: AccountStatus[]
   onSubmitted: () => void
 }) {
-  const [shared] = useState(sharedSelection)
-  const [input, setInput] = useState(shared?.tag ?? "")
-  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [shared] = useState(() => sharedFrom(window.location.search))
+  const [input, setInput] = useState(shared?.kind === "release" ? shared.tag : "")
+  const [local, setLocal] = useState(false)
+  const [text, setText] = useState("")
+  const [loaded, setLoaded] = useState<(Loaded & { id: number }) | null>(null)
   const [builts, setBuilts] = useState<Partial<Record<Network, BuiltUpgrade>>>({})
-  // A shared link loads its release right away.
+  // A shared link loads its runtimes right away.
   const [busy, setBusy] = useState(shared !== null)
   const [error, setError] = useState<string | null>(null)
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
@@ -535,38 +685,45 @@ export function ReleaseWizard(props: {
   const show = (reading: Promise<Loaded>) =>
     reading
       .then((next) => {
-        setLoaded(next)
-        setInput(next.release.tag)
+        setLoaded({ ...next, id: ++loads })
+        if (next.source.kind === "release") setInput(next.source.release.tag)
       })
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setBusy(false))
 
-  const load = (tag: string) => {
+  const load = (reading: () => Promise<Loaded>) => {
     setBusy(true)
     setError(null)
     setLoaded(null)
     setBuilts({})
-    void show(readRelease(tag))
+    void show(reading())
   }
 
   useEffect(() => {
-    if (shared) void show(readRelease(shared.tag))
+    if (shared?.kind === "release") void show(readRelease(shared.tag, true))
+    if (shared?.kind === "hashes")
+      void show(readLocal("hashes", (async () => parseRuntimeHashes(shared.text))(), true))
   }, [shared])
 
   const tag = parseTag(input)
+
+  // Hashes that were changed after they were read must be read again before anything is built
+  // from them, so that what is built is what the text area shows.
+  const changed = loaded?.text !== undefined && loaded.text !== text
 
   return (
     <section className="mb-6 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
       <h2 className="text-lg font-semibold">Propose a runtime upgrade</h2>
       <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
         Give a release of the Fellowship runtimes, and the referenda to enact it on Polkadot and on
-        Kusama are built for you.
+        Kusama are built for you. Runtimes that are in no release, such as a fix that should not be
+        public yet, can be given as local files or hashes.
       </p>
       <form
         className="mt-3 flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          if (tag && !busy) load(tag)
+          if (tag && !busy) load(() => readRelease(tag))
         }}
       >
         <label className="min-w-0 flex-1">
@@ -585,9 +742,17 @@ export function ReleaseWizard(props: {
           type="button"
           disabled={busy}
           className={choice(false)}
-          onClick={() => load("latest")}
+          onClick={() => load(() => readRelease("latest"))}
         >
           Use latest
+        </button>
+        <button
+          type="button"
+          aria-expanded={local}
+          className={choice(local)}
+          onClick={() => setLocal(!local)}
+        >
+          Use local runtimes
         </button>
       </form>
       {input !== "" && !tag && (
@@ -595,47 +760,59 @@ export function ReleaseWizard(props: {
           Enter a tag such as v2.6.0, or the URL of the release.
         </p>
       )}
+      {local && (
+        <LocalRuntimes
+          busy={busy}
+          onFiles={(files) =>
+            load(async () => readLocal("files", readRuntimeFiles(await loadOpengov(), files)))
+          }
+          text={text}
+          onText={(next) => {
+            setText(next)
+            // Builds from the hashes that were read go with the sections that the edit hides, so
+            // that nothing built from them can be submitted from the steps that stay.
+            if (loaded?.text !== undefined) setBuilts({})
+          }}
+          onHashes={() =>
+            load(async () => ({
+              ...(await readLocal("hashes", (async () => parseRuntimeHashes(text))())),
+              text,
+            }))
+          }
+        />
+      )}
       {busy && (
         <p role="status" className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
-          Reading the release and the live runtime versions…
+          Reading the runtimes and the live runtime versions…
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
+        <p role="alert" className="mt-3 text-sm whitespace-pre-line text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
 
-      {loaded && (
+      {loaded && changed && (
+        <p className="mt-3 text-sm text-amber-800 dark:text-amber-300">
+          The hashes were changed. Use them again to build from them.
+        </p>
+      )}
+      {loaded && !changed && (
         <SentContext.Provider value={{ sent, markSent }}>
           <div className="mt-4">
-            <p className="text-sm">
-              <a
-                className="font-medium underline"
-                href={loaded.release.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Release {loaded.release.tag}
-              </a>
-              <span className="text-zinc-500 dark:text-zinc-400">
-                {" "}
-                · each network is upgraded by its own referenda; choose the chains
-              </span>
-            </p>
+            <SourceNote loaded={loaded} />
             <div className="mt-3 space-y-3">
-              {NETWORK_IDS.map((network) => (
+              {NETWORK_IDS.filter(
+                // Local runtimes need not cover both networks.
+                (network) =>
+                  loaded.source.kind === "release" ||
+                  loaded.plans.some((p) => p.offer && CHAINS[p.chain].network === network),
+              ).map((network) => (
                 <NetworkUpgrade
-                  key={`${loaded.release.tag}-${network}`}
+                  key={`${loaded.id}-${network}`}
                   network={network}
                   loaded={loaded}
-                  preselect={
-                    shared?.tag === loaded.release.tag
-                      ? shared.network === network
-                        ? shared.chains
-                        : []
-                      : null
-                  }
+                  preselect={preselectFor(shared, loaded.fromLink, network)}
                   onBuilt={(built) =>
                     setBuilts((all) => ({ ...all, [network]: built ?? undefined }))
                   }

@@ -1,6 +1,7 @@
 // Turn a Fellowship runtimes release into the referenda that enact it. A release holds the runtimes
 // of both networks, and each network is upgraded by its own pair of referenda: a public one on its
 // Asset Hub, and one of the Polkadot Fellowship, which whitelists Kusama's call over the bridge.
+// The runtimes can also be local ones that are in no release (see `local.ts`).
 //
 // The calls are built by the `opengov` library (the same code as the `opengov` command line tool,
 // compiled to WebAssembly). That library encodes against metadata compiled into it, so every call
@@ -23,6 +24,7 @@ import { loadReleaseHashes } from "./versions"
 import { blake2Hex, type CallNode, decodeCall, effects, hexOf, isCallTo, walk } from "./decode"
 import { orNothing } from "../util"
 import { asMember, type MemberProxy } from "./proxy"
+import type { LocalRuntime } from "./local"
 
 /**
  * The `opengov` WebAssembly module, once initialized. Passed in so that the browser and Node can
@@ -88,16 +90,50 @@ export async function fetchRelease(tag: string | "latest"): Promise<Release> {
   }
 }
 
-/** What a release would do to one chain. */
+/** Where the runtimes of an upgrade come from. */
+export type UpgradeSource =
+  | {
+      /** A release of the Fellowship runtimes, from which the runtimes are downloaded. */
+      kind: "release"
+      /** The release. */
+      release: Release
+    }
+  | {
+      /**
+       * Local files, which were read and hashed in this browser: "files". Hashes alone: "hashes",
+       * which nothing on the page can check.
+       */
+      kind: "files" | "hashes"
+    }
+
+/** The runtime offered for one chain. */
+export type RuntimeOffer =
+  | {
+      /** An asset of the release, to be downloaded and checked. */
+      from: "release"
+      /** File name of the asset. */
+      file: string
+      /** The asset. */
+      asset: ReleaseAsset
+    }
+  | {
+      /** A runtime from a local file or a hash. */
+      from: "local"
+      /** The runtime. */
+      runtime: LocalRuntime
+    }
+
+/** What an upgrade would do to one chain. */
 export interface ChainPlan {
   /** The chain. */
   chain: ChainId
-  /** File name of the chain's runtime in the release. */
-  file: string
-  /** Null when the release has no runtime for this chain. */
-  asset: ReleaseAsset | null
-  /** `spec_version` of the release, such as 2006000 for "v2.6.0". */
-  newVersion: number
+  /** The runtime offered for this chain, or null when there is none. */
+  offer: RuntimeOffer | null
+  /**
+   * `spec_version` of the offered runtime, such as 2006000 for release "v2.6.0", or null when it
+   * is not known: when the runtime is given by its hash alone, or none is offered.
+   */
+  newVersion: number | null
   /** `spec_version` of the live runtime, or null if the chain could not be reached. */
   currentVersion: number | null
 }
@@ -116,20 +152,49 @@ async function liveSpecVersion(chain: ChainId): Promise<number | null> {
  */
 export async function planRelease(lib: OpengovLib, release: Release): Promise<ChainPlan[]> {
   const [major, minor, patch] = release.tag.slice(1).split(".").map(Number)
-  const newVersion = major * 1_000_000 + minor * 1_000 + patch
+  const version = major * 1_000_000 + minor * 1_000 + patch
   return Promise.all(
     CHAIN_IDS.map(async (chain) => {
       const file = lib.runtime_file_name(CHAINS[chain].runtime, release.tag)
+      const asset = release.assets.find((a) => a.name === file)
       return {
         chain,
-        file,
-        asset: release.assets.find((a) => a.name === file) ?? null,
-        newVersion,
+        offer: asset ? { from: "release", file, asset } : null,
+        newVersion: asset ? version : null,
         currentVersion: await liveSpecVersion(chain),
       }
     }),
   )
 }
+
+/**
+ * For each chain of both networks: the local runtime given for it, if any, and the version it runs
+ * now. The version is read only from chains that a runtime is given for. At most one runtime may
+ * be given for a chain.
+ */
+export async function planLocal(runtimes: LocalRuntime[]): Promise<ChainPlan[]> {
+  return Promise.all(
+    CHAIN_IDS.map(async (chain) => {
+      const runtime = runtimes.find((r) => r.chain === chain)
+      return {
+        chain,
+        offer: runtime ? { from: "local", runtime } : null,
+        newVersion: runtime?.specVersion ?? null,
+        currentVersion: runtime ? await liveSpecVersion(chain) : null,
+      }
+    }),
+  )
+}
+
+/**
+ * Whether the chain is known to refuse the runtime offered in a plan: a local runtime whose
+ * version is not higher than the chain's. The chain then drops the upgrade when it is applied.
+ */
+export const refusedByChain = (plan: ChainPlan): boolean =>
+  plan.offer?.from === "local" &&
+  plan.newVersion !== null &&
+  plan.currentVersion !== null &&
+  plan.newVersion <= plan.currentVersion
 
 /** How to read a release asset. In the browser this goes through the stateless proxy. */
 export type FetchAsset = (tag: string, file: string) => Promise<Uint8Array>
@@ -153,14 +218,16 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * An upgrade proposal and its referenda, built from a release and checked against the live
- * runtimes.
+ * An upgrade proposal and its referenda, built from a release or local runtimes and checked
+ * against the live runtimes.
  */
 export interface BuiltUpgrade {
   /** The network being upgraded. */
   network: Network
-  /** Tag of the release the runtimes come from. */
-  tag: string
+  /** Where the runtimes come from. */
+  source: UpgradeSource["kind"]
+  /** Tag of the release the runtimes come from, or null for local runtimes. */
+  tag: string | null
   /** The chains being upgraded and the hash of each new runtime. */
   runtimes: { chain: ChainId; codeHash: string }[]
   /**
@@ -314,14 +381,15 @@ export async function fellowshipCallsFor(
 }
 
 /**
- * Download the selected runtimes of one network, hash them, and build the upgrade proposal and its
- * referenda. The chains are batched in the order of `CHAIN_IDS`, whatever the order of `plans`, so
- * that the same selection always gives the same call hash. Throws unless the result, decoded
- * against the live runtimes, is exactly the intended upgrade.
+ * Build the upgrade proposal and its referenda for the selected runtimes of one network. Runtimes
+ * of a release are downloaded, checked against the release, and hashed first. The chains are
+ * batched in the order of `CHAIN_IDS`, whatever the order of `plans`, so that the same selection
+ * always gives the same call hash. Throws unless the result, decoded against the live runtimes,
+ * is exactly the intended upgrade.
  */
 export async function buildUpgrade(
   lib: OpengovLib,
-  release: Release,
+  source: UpgradeSource,
   network: Network,
   selection: ChainPlan[],
   fetchAsset: FetchAsset,
@@ -336,8 +404,35 @@ export async function buildUpgrade(
   let done = 0
   onProgress(0, plans.length)
   const runtimes = await Promise.all(
-    plans.map(async ({ chain, file, asset }) => {
-      if (!asset) throw new Error(`The release has no runtime for ${CHAINS[chain].name}.`)
+    plans.map(async (plan) => {
+      const { chain, offer } = plan
+      if (!offer) throw new Error(`There is no runtime for ${CHAINS[chain].name}.`)
+      if (offer.from === "local") {
+        const { runtime } = offer
+        // What the page says of the runtimes follows from the source, so they must agree.
+        if (
+          source.kind === "release" ||
+          (source.kind === "files" && runtime.specVersion === null) ||
+          (source.kind === "hashes" && runtime.specVersion !== null)
+        )
+          throw new Error(
+            `The runtime given for ${CHAINS[chain].name} does not come from where the runtimes ` +
+              "are said to come from.",
+          )
+        if (runtime.chain !== chain || !/^0x[0-9a-f]{64}$/.test(runtime.codeHash))
+          throw new Error(`The runtime given for ${CHAINS[chain].name} is not usable.`)
+        if (refusedByChain(plan))
+          throw new Error(
+            `The runtime given for ${CHAINS[chain].name} has version ${plan.newVersion}, which ` +
+              `is not higher than the chain's ${plan.currentVersion}. The chain would refuse it.`,
+          )
+        onProgress(++done, plans.length)
+        return { chain, codeHash: runtime.codeHash }
+      }
+      if (source.kind !== "release")
+        throw new Error("A runtime of a release was offered without the release.")
+      const { release } = source
+      const { file, asset } = offer
       const bytes = await fetchAsset(release.tag, file)
       // The proxy is not trusted: The bytes must match what GitHub says the asset is.
       if (bytes.length !== asset.size)
@@ -394,7 +489,16 @@ export async function buildUpgrade(
   await checkPublicCalls(calls, proposal, network)
 
   const submissionDeposit = await assetHubApi(network).constants.Referenda.SubmissionDeposit()
-  return { network, tag: release.tag, runtimes, proposal, tree, calls, submissionDeposit }
+  return {
+    network,
+    source: source.kind,
+    tag: source.kind === "release" ? source.release.tag : null,
+    runtimes,
+    proposal,
+    tree,
+    calls,
+    submissionDeposit,
+  }
 }
 
 /**
