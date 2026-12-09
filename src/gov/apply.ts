@@ -15,6 +15,7 @@ import {
 } from "../chains"
 import { orNothing } from "../util"
 import { blake2Hex } from "./decode"
+import { readVersion } from "./local"
 import { dispatchErrorName } from "./proxy"
 import { type FetchAsset, fetchAssetViaProxy, type OpengovLib } from "./release"
 import type { ReleaseHashes } from "./versions"
@@ -127,7 +128,7 @@ export async function applyFile(lib: OpengovLib, upgrade: ChainUpgrade, code: Ui
     throw new Error("This file is not the authorized runtime: Its hash is different.")
   // The chain checks neither, and the hash already ties the file to what was authorized.
   if (!upgrade.checkVersion) return submitCode(upgrade, code)
-  const declared = lib.read_runtime_version(code)
+  const declared = readVersion(lib, "This file", code)
   const live = await timeout(systemApi(upgrade.chain).constants.System.Version())
   if (!live)
     throw new Error(

@@ -43,8 +43,8 @@ export interface Submittable {
  * Follow a submitted transaction to finality, reporting each state to `report`. `onFinalized` runs
  * once it is finalized, with the events that the transaction emitted. A transaction whose call by
  * proxy failed, or whose runtime the chain refused, counts as failed, and `onFinalized` does not
- * run for it. The connections stay open
- * until the events end, also in a tab that is in the background.
+ * run for it. The connections stay open until the events end, also in a tab that is in the
+ * background.
  */
 export function watchTx(
   events: TxEvents,

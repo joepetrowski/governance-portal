@@ -4,9 +4,9 @@
 //
 // A referendum only authorizes a runtime by its hash. When the runtime is applied, the chain checks
 // that its `spec_name` is the chain's own and its `spec_version` higher than the chain's
-// (`frame_system::Pallet::can_set_code`). So the chain of a file is the one whose runtime has the
-// same `spec_name`, read from the file itself. A runtime given by hash alone could be anything, and
-// the page says so.
+// (`frame_system::Pallet::can_set_code`), as it does for every upgrade that the portal proposes.
+// So the chain of a file is the one whose runtime has the same `spec_name`, read from the file
+// itself. A runtime given by hash alone could be anything, and the page says so.
 
 import type * as Opengov from "opengov"
 import { CHAIN_IDS, CHAINS, type ChainId } from "../chains"
@@ -44,6 +44,22 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).
  * Read a runtime file: Check that it is a compressed runtime, hash it, and find its chain by the
  * `spec_name` that it declares. Throws, naming the file, if any of that fails.
  */
+/**
+ * The `spec_name` and `spec_version` that a runtime declares. Throws if they cannot be read, with
+ * the message of the library as a sentence after the name of the runtime, such as its file name.
+ */
+export function readVersion(
+  lib: typeof Opengov,
+  name: string,
+  bytes: Uint8Array,
+): Opengov.RuntimeVersion {
+  try {
+    return lib.read_runtime_version(bytes)
+  } catch (e) {
+    throw new Error(`${plain(name)}: ${sentence(errorMessage(e))}`)
+  }
+}
+
 export function readRuntimeFile(
   lib: typeof Opengov,
   name: string,

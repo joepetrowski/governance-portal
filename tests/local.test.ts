@@ -12,6 +12,8 @@ const live = vi.hoisted(() => ({
   versionReads: [] as string[],
   /** What was handed to `submitAndWatch`. */
   submitted: [] as unknown[],
+  /** The upgrade that each chain has authorized, if any. */
+  authorized: {} as Record<string, { code_hash: string; check_version: boolean }>,
 }))
 
 vi.mock("../src/chains", async (original) => ({
@@ -29,6 +31,9 @@ vi.mock("../src/chains", async (original) => ({
         },
       },
     },
+    query: {
+      System: { AuthorizedUpgrade: { getValue: async () => live.authorized[chain] } },
+    },
     tx: {
       System: {
         apply_authorized_upgrade: ({ code }: { code: Uint8Array }) => ({
@@ -37,7 +42,16 @@ vi.mock("../src/chains", async (original) => ({
       },
     },
   }),
+  relayApi: () => ({
+    query: {
+      Paras: {
+        FutureCodeHash: { getValue: async () => undefined },
+        FutureCodeUpgrades: { getValue: async () => undefined },
+      },
+    },
+  }),
   getClient: () => ({
+    getFinalizedBlock: async () => ({ number: 100 }),
     submitAndWatch: (tx: unknown) => {
       live.submitted.push(tx)
       return { subscribe: () => {} }
@@ -53,7 +67,7 @@ const {
   readRuntimeFiles,
 } = await import("../src/gov/local")
 const { buildUpgrade, planLocal } = await import("../src/gov/release")
-const { applyFile } = await import("../src/gov/apply")
+const { applyFile, loadChainUpgrades } = await import("../src/gov/apply")
 const { blake2Hex } = await import("../src/gov/decode")
 const { CHAIN_IDS, CHAINS } = await import("../src/chains")
 const { shareQuery, sharedFrom } = await import("../src/ui/wizard")
@@ -69,6 +83,7 @@ beforeEach(() => {
   live.version = { spec_name: "polkadot", spec_version: LIVE_VERSION }
   live.versionReads = []
   live.submitted = []
+  live.authorized = {}
 })
 
 const text = (s: string) => [...new TextEncoder().encode(s)]
@@ -579,6 +594,15 @@ describe("buildUpgrade from a release", () => {
     )
   })
 
+  it("names the file of a runtime whose version cannot be read", async () => {
+    const unversioned = runtime("polkadot", LIVE_VERSION + 1, "version")
+    const digest = `sha256:${createHash("sha256").update(unversioned).digest("hex")}`
+    const asset = { size: unversioned.length, digest }
+    await expect(
+      buildUpgrade(lib, source(asset), "polkadot", [plan(asset)], async () => unversioned),
+    ).rejects.toThrow(`${file}: The runtime has no runtime_version section`)
+  })
+
   it("refuses a chain that the release has no runtime for", async () => {
     const asset = { size: bytes.length, digest: `sha256:${sha256}` }
     await expect(
@@ -628,6 +652,14 @@ describe("applyFile", () => {
     expect(live.submitted).toEqual([])
   })
 
+  it("refuses a runtime whose version cannot be read, in the words of the library", async () => {
+    const unversioned = runtime("polkadot", LIVE_VERSION + 1, "version")
+    await expect(applyFile(lib, upgrade(blake2Hex(unversioned)), unversioned)).rejects.toThrow(
+      "This file: The runtime has no runtime_version section",
+    )
+    expect(live.submitted).toEqual([])
+  })
+
   it("leaves name and version to the chain for an upgrade authorized without checks", async () => {
     const older = runtime("polkadot", LIVE_VERSION - 1)
     await applyFile(lib, upgrade(blake2Hex(older), false), older)
@@ -637,5 +669,19 @@ describe("applyFile", () => {
     await expect(applyFile(lib, upgrade(HASH_A, false), older)).rejects.toThrow(
       "This file is not the authorized runtime",
     )
+  })
+})
+
+describe("loadChainUpgrades", () => {
+  it("tells whether the chain checks the runtime of each authorized upgrade", async () => {
+    live.authorized = {
+      relay: { code_hash: HASH_A, check_version: true },
+      people: { code_hash: HASH_B, check_version: false },
+    }
+    const upgrades = await loadChainUpgrades("polkadot")
+    expect(upgrades.map((u) => [u.chain, u.codeHash, u.state, u.checkVersion])).toEqual([
+      ["relay", HASH_A, "authorized", true],
+      ["people", HASH_B, "authorized", false],
+    ])
   })
 })

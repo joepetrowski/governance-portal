@@ -24,7 +24,7 @@ import { loadReleaseHashes } from "./versions"
 import { blake2Hex, type CallNode, decodeCall, effects, hexOf, isCallTo, walk } from "./decode"
 import { orNothing } from "../util"
 import { asMember, type MemberProxy } from "./proxy"
-import type { LocalRuntime } from "./local"
+import { type LocalRuntime, readVersion } from "./local"
 
 /**
  * The `opengov` WebAssembly module, once initialized. Passed in so that the browser and Node can
@@ -449,7 +449,7 @@ export async function buildUpgrade(
       }
       // The version in the tag and the file name is a convention of the releases. The chain goes
       // by the runtime itself.
-      const declared = lib.read_runtime_version(bytes)
+      const declared = readVersion(lib, file, bytes)
       if (declared.spec_name !== CHAINS[chain].specName)
         throw new Error(`${file} is not a runtime of ${CHAINS[chain].name}.`)
       if (plan.currentVersion !== null && declared.spec_version <= plan.currentVersion)

@@ -90,8 +90,9 @@ interface ChainConfig {
   /** Runtime name as used in Fellowship release artifacts. */
   runtime: string
   /**
-   * `spec_name` of the chain's runtime. An upgrade cannot change it: The chain refuses a runtime
-   * that declares another. A test checks it against the bundled metadata.
+   * `spec_name` of the chain's runtime. An upgrade that the portal proposes cannot change it: The
+   * chain refuses a runtime that declares another, unless the upgrade was authorized without
+   * checks. A test checks it against the bundled metadata.
    */
   specName: string
   /**
