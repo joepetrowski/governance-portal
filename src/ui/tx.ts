@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { holdClients } from "../chains"
+import { rejectedUpgrade } from "../gov/apply"
 import { dispatchErrorName, proxyFailure } from "../gov/proxy"
 import type { Account } from "../wallet"
 import { errorMessage } from "../util"
@@ -41,7 +42,8 @@ export interface Submittable {
 /**
  * Follow a submitted transaction to finality, reporting each state to `report`. `onFinalized` runs
  * once it is finalized, with the events that the transaction emitted. A transaction whose call by
- * proxy failed counts as failed, and `onFinalized` does not run for it. The connections stay open
+ * proxy failed, or whose runtime the chain refused, counts as failed, and `onFinalized` does not
+ * run for it. The connections stay open
  * until the events end, also in a tab that is in the background.
  */
 export function watchTx(
@@ -69,6 +71,17 @@ export function watchTx(
         report({
           step: "failed",
           reason: `The call made by proxy was rejected by the chain: ${inner}`,
+        })
+        return
+      }
+      // So can giving a chain a runtime that it then refuses.
+      const refused = rejectedUpgrade(event.events ?? [])
+      if (refused !== null) {
+        report({
+          step: "failed",
+          reason:
+            `The chain refused the runtime and dropped the upgrade: ${refused}. It must be ` +
+            "authorized again.",
         })
         return
       }

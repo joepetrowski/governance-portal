@@ -194,6 +194,30 @@ describe("watchTx", () => {
     expect(finalized).not.toHaveBeenCalled()
   })
 
+  it("counts a transaction as failed when the chain refused the runtime it was given", () => {
+    const rejected = {
+      type: "System",
+      value: {
+        type: "RejectedInvalidAuthorizedUpgrade",
+        value: {
+          code_hash: `0x${"ab".repeat(32)}`,
+          error: {
+            type: "Module",
+            value: { type: "System", value: { type: "SpecVersionNeedsToIncrease" } },
+          },
+        },
+      },
+    }
+    const { last, finalized } = follow([{ type: "System", value: { type: "Remarked" } }, rejected])
+    expect(last).toEqual({
+      step: "failed",
+      reason:
+        "The chain refused the runtime and dropped the upgrade: " +
+        "System.SpecVersionNeedsToIncrease. It must be authorized again.",
+    })
+    expect(finalized).not.toHaveBeenCalled()
+  })
+
   it("finalizes a transaction whose call by proxy went through", () => {
     const { last, finalized } = follow([executed({ success: true, value: undefined })])
     expect(last).toEqual({ step: "finalized" })

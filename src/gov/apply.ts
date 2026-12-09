@@ -15,6 +15,7 @@ import {
 } from "../chains"
 import { orNothing } from "../util"
 import { blake2Hex } from "./decode"
+import { dispatchErrorName } from "./proxy"
 import { type FetchAsset, fetchAssetViaProxy, type OpengovLib } from "./release"
 import type { ReleaseHashes } from "./versions"
 
@@ -144,6 +145,23 @@ export async function applyFile(lib: OpengovLib, upgrade: ChainUpgrade, code: Ui
         `chain's ${live.spec_version}, so the chain would refuse it and drop the upgrade.`,
     )
   return submitCode(upgrade, code)
+}
+
+/**
+ * Why the chain refused a runtime that it was given, from the events of the transaction, or null
+ * if it did not. `System.apply_authorized_upgrade` succeeds when the runtime does not have the
+ * name or a higher version than the chain's, and says so only in the
+ * `RejectedInvalidAuthorizedUpgrade` event. The chain drops the authorization then.
+ */
+export function rejectedUpgrade(events: unknown[]): string | null {
+  for (const event of events) {
+    if (typeof event !== "object" || event === null) continue
+    const { type, value } = event as { type?: unknown; value?: { type?: unknown; value?: unknown } }
+    if (type !== "System" || value?.type !== "RejectedInvalidAuthorizedUpgrade") continue
+    const { error } = (value.value ?? {}) as { error?: unknown }
+    return dispatchErrorName(error)
+  }
+  return null
 }
 
 async function submitCode(upgrade: ChainUpgrade, code: Uint8Array) {
