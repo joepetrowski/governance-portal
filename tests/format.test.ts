@@ -4,8 +4,10 @@ import {
   formatBalance,
   formatExact,
   formatList,
+  formatUnits,
   parseBalance,
   percent,
+  relativeTime,
   shortHex,
 } from "../src/ui/format"
 
@@ -86,5 +88,31 @@ describe("other formatting", () => {
   it("shortens long hex only", () => {
     expect(shortHex("0x1234")).toBe("0x1234")
     expect(shortHex("0x" + "ab".repeat(32))).toBe("0xabababab…abababab")
+  })
+})
+
+describe("formatUnits", () => {
+  it("shows an amount in the asset's decimals, rounded down to cents", () => {
+    expect(formatUnits(833_333_333_000_000_000_000n, 18, "HOLLAR")).toBe("833.33 HOLLAR")
+    expect(formatUnits(10_000_000_000_000_000_000_000n, 18, "HOLLAR")).toBe("10,000 HOLLAR")
+    expect(formatUnits(1_666_660_000n, 6, "USDT")).toBe("1,666.66 USDT")
+    expect(formatUnits(1_500_000n, 6, "USDT")).toBe("1.5 USDT")
+    expect(formatUnits(5n, 0, "X")).toBe("5 X")
+  })
+})
+
+describe("relativeTime", () => {
+  const now = Date.UTC(2026, 11, 12)
+  const hour = 3_600_000
+  it("counts days from two days on, and hours below", () => {
+    expect(relativeTime(now + 53 * 24 * hour + 5 * hour, now)).toBe("in 53 days")
+    expect(relativeTime(now + 47 * hour, now)).toBe("in 47 hours")
+    expect(relativeTime(now + hour / 2, now)).toBe("in less than an hour")
+  })
+
+  it("spells out numbers below 10", () => {
+    expect(relativeTime(now + hour, now)).toBe("in one hour")
+    expect(relativeTime(now - 3 * 24 * hour, now)).toBe("three days ago")
+    expect(relativeTime(now + 10 * 24 * hour, now)).toBe("in 10 days")
   })
 })

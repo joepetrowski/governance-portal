@@ -45,6 +45,16 @@ export function OpenReferendum(props: {
   count?: number
   /** What the submission itself reserves from the account, besides fees. */
   reserves?: bigint
+  /**
+   * The track that the referenda are expected on, by ID, which decides the deposit that is
+   * offered. The usual track of the body if left out.
+   */
+  trackId?: number
+  /**
+   * Whether to offer to vote aye. Not when the account that opens it may not vote on it, as a
+   * member may not on its own retention or promotion. Offered if left out.
+   */
+  vote?: boolean
   /** The account that signs both transactions. */
   account: Account
   /**
@@ -70,7 +80,8 @@ export function OpenReferendum(props: {
   const referenda = count === 1 ? "referendum" : "referenda"
 
   const [wantDeposit, setWantDeposit] = useState(true)
-  const [wantAye, setWantAye] = useState(true)
+  const canVote = props.vote ?? true
+  const [wantAye, setWantAye] = useState(canVote)
   const [amount, setAmount] = useState("")
   const [conviction, setConviction] = useState(1)
   const lockDays = useLockDays(network)
@@ -80,11 +91,14 @@ export function OpenReferendum(props: {
   // whether the deposit is offered. What is placed is the deposit of the track that the chain
   // reports.
   const [expected, setExpected] = useState<bigint | null>(null)
+  const { trackId } = props
   useEffect(() => {
     let canceled = false
     decisionDeposits(body, network).then(
       (tracks) => {
-        const track = tracks.find((t) => t.name === EXPECTED_TRACK[body])
+        const track = tracks.find((t) =>
+          trackId === undefined ? t.name === EXPECTED_TRACK[body] : t.id === trackId,
+        )
         if (!canceled) setExpected(track?.deposit ?? null)
       },
       () => {},
@@ -92,7 +106,7 @@ export function OpenReferendum(props: {
     return () => {
       canceled = true
     }
-  }, [body, network])
+  }, [body, network, trackId])
 
   const unread = body === "open" && (status?.unread.includes(network) ?? true)
   const free = status && !unread ? status.free[chain] : null
@@ -103,8 +117,9 @@ export function OpenReferendum(props: {
   const parsed = parseBalance(amount, network)
   // Without a status the balance is not known, which is not the same as having none.
   const balance = status && !unread ? status.balance[network] : null
+  const aye = canVote && wantAye
   const stakeProblem =
-    body !== "open" || !wantAye
+    body !== "open" || !aye
       ? null
       : amount === ""
         ? "Enter the amount to vote with, or clear the box."
@@ -117,7 +132,7 @@ export function OpenReferendum(props: {
               : null
   const choices: FollowUpChoice = {
     deposit,
-    aye: wantAye,
+    aye,
     stake: body === "open" && parsed ? { amount: parsed, conviction } : undefined,
   }
 
@@ -149,16 +164,18 @@ export function OpenReferendum(props: {
             )}
           </span>
         </label>
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={wantAye}
-            onChange={(e) => setWantAye(e.target.checked)}
-          />
-          <span>Vote aye</span>
-        </label>
-        {body === "open" && wantAye && (
+        {canVote && (
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={wantAye}
+              onChange={(e) => setWantAye(e.target.checked)}
+            />
+            <span>Vote aye</span>
+          </label>
+        )}
+        {body === "open" && aye && (
           <div className="ml-6 flex flex-wrap items-center gap-2">
             <label>
               <span className="sr-only">Amount in {token}</span>
@@ -183,7 +200,7 @@ export function OpenReferendum(props: {
             </label>
           </div>
         )}
-        {(deposit || wantAye) && (
+        {(deposit || aye) && (
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             {stakeProblem ??
               `Your wallet asks for a second signature once the ${referenda} ${
@@ -195,7 +212,8 @@ export function OpenReferendum(props: {
       {proxy && (
         <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
           Opened for <AccountName address={proxy.real} network="polkadot" />, by proxy. That account
-          pays the deposits and casts the vote. The selected account signs and pays the fees.
+          pays the deposits{canVote && " and casts the vote"}. The selected account signs and pays
+          the fees.
           {!proxy.notesPreimage &&
             " This kind of proxy may not note a preimage. If the proposal needs one, the " +
               "selected account notes it and pays its deposit."}

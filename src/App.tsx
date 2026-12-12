@@ -9,6 +9,7 @@ import { CleanupPanel } from "./ui/CleanupPanel"
 import { formatTime } from "./ui/format"
 import { ActingFor } from "./ui/ActingFor"
 import { FlowPanel } from "./ui/FlowStatus"
+import { MemberBar } from "./ui/MemberBar"
 import { ProposalCard } from "./ui/ProposalCard"
 import { ReleaseWizard } from "./ui/ReleaseWizard"
 import { choice } from "./ui/tx"
@@ -26,8 +27,8 @@ import { useSnapshot } from "./useSnapshot"
 import { useWallet } from "./wallet"
 
 /**
- * The page: header with the wallet and whom it acts for in the Fellowship, the release wizard,
- * approved upgrades, pending cleanup, and the open proposals.
+ * The page: header with the wallet and whom it acts for in the Fellowship, the standing of that
+ * member, the release wizard, approved upgrades, pending cleanup, and the open proposals.
  */
 export default function App() {
   const { snapshot, error, refresh } = useSnapshot()
@@ -140,6 +141,8 @@ export default function App() {
               Whitelisted Caller, and Staking Admin tracks.
             </p>
           </header>
+
+          <MemberBar snapshot={snapshot} onChanged={refresh} />
 
           {error && (
             <p className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">

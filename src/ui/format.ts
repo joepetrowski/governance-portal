@@ -43,12 +43,16 @@ const AP_MONTHS = [
   "Dec.",
 ]
 
-/** A date and time such as "Dec. 1, 14:05", with the year when it is not the current one. */
-export function formatDateTime(timestamp: number): string {
+/** A date such as "Dec. 1", with the year when it is not the current one. */
+export function formatDate(timestamp: number): string {
   const date = new Date(timestamp)
   const year = date.getFullYear() === new Date().getFullYear() ? "" : `, ${date.getFullYear()}`
-  return `${AP_MONTHS[date.getMonth()]} ${date.getDate()}${year}, ${formatTime(timestamp)}`
+  return `${AP_MONTHS[date.getMonth()]} ${date.getDate()}${year}`
 }
+
+/** A date and time such as "Dec. 1, 14:05", with the year when it is not the current one. */
+export const formatDateTime = (timestamp: number) =>
+  `${formatDate(timestamp)}, ${formatTime(timestamp)}`
 
 /** A list in prose, with the serial comma: "A, B, and C". */
 export const formatList = (items: string[]) =>
@@ -100,3 +104,37 @@ export const shortAddress = (address: string) => `${address.slice(0, 6)}…${add
 /** A hex string shortened in the middle, if it is long. */
 export const shortHex = (hex: string) =>
   hex.length > 22 ? `${hex.slice(0, 10)}…${hex.slice(-8)}` : hex
+
+/**
+ * An amount of an asset with the given decimals, rounded down to two decimal places, such as
+ * "1,666.66 USDT". For amounts that are shown and not committed by the user.
+ */
+export function formatUnits(amount: bigint, decimals: number, symbol: string): string {
+  const cents =
+    decimals >= 2 ? amount / 10n ** BigInt(decimals - 2) : amount * 10n ** BigInt(2 - decimals)
+  const whole = (cents / 100n).toLocaleString("en-US")
+  const fraction = (cents % 100n).toString().padStart(2, "0").replace(/0+$/, "")
+  return `${whole}${fraction ? `.${fraction}` : ""} ${symbol}`
+}
+
+const SMALL = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+/** A count of things, with the number spelled out below 10, as AP style has it: "three days". */
+const count = (n: number, one: string, many: string) =>
+  `${SMALL[n] ?? n.toLocaleString("en-US")} ${n === 1 ? one : many}`
+
+/**
+ * How far a moment is from now, in words, such as "in 12 days" or "three hours ago". Whole days
+ * from two days on, and whole hours below that.
+ */
+export function relativeTime(at: number, now: number = Date.now()): string {
+  const ms = at - now
+  const hours = Math.abs(ms) / 3_600_000
+  const amount =
+    hours >= 48
+      ? count(Math.floor(hours / 24), "day", "days")
+      : hours >= 1
+        ? count(Math.floor(hours), "hour", "hours")
+        : "less than an hour"
+  return ms >= 0 ? `in ${amount}` : `${amount} ago`
+}
