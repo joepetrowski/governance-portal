@@ -21,7 +21,7 @@
       connect-src 'self' https://api.github.com \
         https://polkadot-api.subsquare.io https://kusama-api.subsquare.io \
         https://collectives-api.subsquare.io \
-        wss://*.polkadot.io wss://*.dwellir.com wss://*.luckyfriday.io wss://*.ibp.network \
+        wss://*.polkadot.io wss://*.dwellir.com wss://*.luckyfriday.io \
         wss://*.onfinality.io wss://kusama.api.encointer.org wss://spectrum-03.simplystaking.xyz; \
       object-src 'none'; \
       base-uri 'self'; \
