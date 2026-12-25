@@ -66,15 +66,11 @@ export const finishedAgo = (proposal: Proposal) => ago(proposal.open ?? proposal
  * Join ended referenda into finished proposals, newest first. A public referendum that dispatched
  * a call through the whitelist takes the Fellowship referendum that whitelisted it from
  * `whitelisters`, which is keyed by network and hash. One that ended only after the public
- * referendum did is not taken, since it cannot be what let that referendum's call be dispatched. A Fellowship referendum that is shown with a
- * public one, here or among the indexes in `shownElsewhere`, gets no card of its own.
+ * referendum did is not taken, since it cannot be what let that referendum's call be dispatched.
+ * A Fellowship referendum that is shown with a public one gets no card of its own.
  */
-export function finishedProposals(
-  stages: Stage[],
-  whitelisters: Map<string, Stage>,
-  shownElsewhere: Set<number>,
-): Proposal[] {
-  const paired = new Set(shownElsewhere)
+export function finishedProposals(stages: Stage[], whitelisters: Map<string, Stage>): Proposal[] {
+  const paired = new Set<number>()
   const proposals: Proposal[] = []
   for (const stage of stages.filter((s) => s.body === "open")) {
     const dispatch = whitelistDispatch(stage)
@@ -109,37 +105,20 @@ export function finishedProposals(
  * whenever that was. `linked` is an anchor from the address of the page. A referendum that cannot
  * be read as it was before it ended is left out, as is a public one on a track that the portal
  * does not show.
- *
- * While the snapshot is still looking for the passed Fellowship referenda that whitelisted its
- * calls, an approved Fellowship referendum that it may yet find to be one of them is left out
- * too. It would then belong to the card of an active proposal, not to a card of its own that
- * goes away again. The search looks only through the referenda in `snapshot.ended`, so an older
- * one is not held back. Neither is one whose index is in `shown`, the Fellowship referenda that
- * the page already shows on cards of their own: Such a card stays until the search claims it.
  */
-export async function loadFinished(
-  snapshot: Snapshot,
-  linked: string | null,
-  shown: ReadonlySet<number> = new Set(),
-): Promise<Proposal[]> {
-  const held = (ref: EndedRef) =>
-    snapshot.whitelistersPending &&
-    ref.body === "fellowship" &&
-    ref.outcome === "approved" &&
-    !shown.has(ref.index) &&
-    snapshot.ended.some((ended) => stageAnchor(ended) === stageAnchor(ref))
-  const recent = snapshot.ended.filter((ref) => endedAgo(ref) <= FINISHED_MS)
-  const refs = recent.filter((ref) => !held(ref))
+export async function loadFinished(snapshot: Snapshot, linked: string | null): Promise<Proposal[]> {
+  const refs = snapshot.ended.filter((ref) => endedAgo(ref) <= FINISHED_MS)
   const named = linked ? parseAnchor(linked) : null
+  const known = (anchor: string) => refs.some((ref) => stageAnchor(ref) === anchor)
   if (
     linked &&
     named &&
     !findByAnchor(snapshot.proposals, linked) &&
-    !recent.some((ref) => stageAnchor(ref) === linked) &&
+    !known(linked) &&
     !(named.where !== "fellowship" && snapshot.pending.includes(named.where))
   ) {
     const ref = await orNothing(linkedRef(named.where, named.index), DEADLINE_MS)
-    if (ref && !held(ref)) refs.push(ref)
+    if (ref) refs.push(ref)
   }
 
   const read = await Promise.all(
@@ -159,12 +138,5 @@ export async function loadFinished(
           () => new Map<string, Stage>(),
         )
       : new Map<string, Stage>()
-  const shownElsewhere = new Set(
-    snapshot.proposals.flatMap((p) => (p.endedFellowship ? [p.endedFellowship.index] : [])),
-  )
-  return finishedProposals(stages, whitelisters, shownElsewhere)
+  return finishedProposals(stages, whitelisters)
 }
-
-/** The indexes of the Fellowship referenda that have cards of their own among `finished`. */
-export const ownFellowshipCards = (finished: Proposal[]): Set<number> =>
-  new Set(finished.flatMap((p) => (!p.open && p.endedFellowship ? [p.endedFellowship.index] : [])))

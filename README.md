@@ -33,8 +33,8 @@ The portal:
   for it, by signing a message (not a transaction). For a system upgrade to a Fellowship release,
   and the Fellowship referendum that whitelists it, the fields start from a template. On a
   Fellowship referendum, a proxy of the submitter can sign for it.
-- Keeps showing a Fellowship referendum after it has passed, with its final tally, while the public
-  referendum that it whitelisted is open.
+- Notes on a public referendum that its call is already on the Whitelist, in place of a
+  Fellowship referendum to vote on.
 - Keeps a referendum on the page for 24 hours after it ends, with how it ended and its final
   tally. A link to a referendum that ended earlier still opens it, with a note that its call is decoded
   with the current runtimes. Both need an RPC node that keeps

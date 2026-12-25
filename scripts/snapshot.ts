@@ -1,10 +1,10 @@
 // Dev tool: Print the governance snapshot the UI renders. Run with `npx tsx scripts/snapshot.ts`.
 import { loadFinished } from "../src/gov/finished"
-import { loadSnapshot, withWhitelisters } from "../src/gov/load"
+import { loadSnapshot } from "../src/gov/load"
 import { walk, chainLabel } from "../src/gov/decode"
 
 // An anchor such as "polkadot-1973" may be given, to read that referendum if it has ended.
-const snap = await withWhitelisters(await loadSnapshot())
+const snap = await loadSnapshot()
 const started = Date.now()
 const finished = await loadFinished(snap, process.argv[2] ?? null)
 console.log(`${finished.length} finished, read in ${Date.now() - started} ms`)
