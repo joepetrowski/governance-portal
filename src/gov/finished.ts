@@ -109,20 +109,37 @@ export function finishedProposals(
  * whenever that was. `linked` is an anchor from the address of the page. A referendum that cannot
  * be read as it was before it ended is left out, as is a public one on a track that the portal
  * does not show.
+ *
+ * While the snapshot is still looking for the passed Fellowship referenda that whitelisted its
+ * calls, an approved Fellowship referendum that it may yet find to be one of them is left out
+ * too. It would then belong to the card of an active proposal, not to a card of its own that
+ * goes away again. The search looks only through the referenda in `snapshot.ended`, so an older
+ * one is not held back. Neither is one whose index is in `shown`, the Fellowship referenda that
+ * the page already shows on cards of their own: Such a card stays until the search claims it.
  */
-export async function loadFinished(snapshot: Snapshot, linked: string | null): Promise<Proposal[]> {
-  const refs = snapshot.ended.filter((ref) => endedAgo(ref) <= FINISHED_MS)
+export async function loadFinished(
+  snapshot: Snapshot,
+  linked: string | null,
+  shown: ReadonlySet<number> = new Set(),
+): Promise<Proposal[]> {
+  const held = (ref: EndedRef) =>
+    snapshot.whitelistersPending &&
+    ref.body === "fellowship" &&
+    ref.outcome === "approved" &&
+    !shown.has(ref.index) &&
+    snapshot.ended.some((ended) => stageAnchor(ended) === stageAnchor(ref))
+  const recent = snapshot.ended.filter((ref) => endedAgo(ref) <= FINISHED_MS)
+  const refs = recent.filter((ref) => !held(ref))
   const named = linked ? parseAnchor(linked) : null
-  const known = (anchor: string) => refs.some((ref) => stageAnchor(ref) === anchor)
   if (
     linked &&
     named &&
     !findByAnchor(snapshot.proposals, linked) &&
-    !known(linked) &&
+    !recent.some((ref) => stageAnchor(ref) === linked) &&
     !(named.where !== "fellowship" && snapshot.pending.includes(named.where))
   ) {
     const ref = await orNothing(linkedRef(named.where, named.index), DEADLINE_MS)
-    if (ref) refs.push(ref)
+    if (ref && !held(ref)) refs.push(ref)
   }
 
   const read = await Promise.all(
@@ -147,3 +164,7 @@ export async function loadFinished(snapshot: Snapshot, linked: string | null): P
   )
   return finishedProposals(stages, whitelisters, shownElsewhere)
 }
+
+/** The indexes of the Fellowship referenda that have cards of their own among `finished`. */
+export const ownFellowshipCards = (finished: Proposal[]): Set<number> =>
+  new Set(finished.flatMap((p) => (!p.open && p.endedFellowship ? [p.endedFellowship.index] : [])))
