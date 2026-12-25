@@ -70,6 +70,10 @@ When it cannot, it reads all of them once, and the browser then remembers the ol
 still ongoing, so that a later visit stops there. That number is a fact about the chain and is
 kept only in the browser.
 
+The portal reads from public RPC endpoints. A connection that is open but has sent no block after
+three seconds is given up for the chain's next endpoint, or for a new connection to its only one.
+The wait doubles each time, up to 24 seconds, and the connection after that is left alone.
+
 Runtimes that are in no release are checked less. A local runtime file is hashed in the browser,
 and its chain and version are read from the runtime itself, but nothing tells whether it is the
 build that it should be. A runtime given by its hash alone, pasted or in a shared link, is not
