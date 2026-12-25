@@ -65,6 +65,11 @@ live chain state and does not index data itself or rely on API calls to third-pa
 uses GitHub's API to download runtime build artifacts. It hashes each Wasm blob and compares the
 hash to the release notes, but it does not build the blob from source.
 
+To find the ongoing referenda, the portal reads from the newest down, and can usually stop early.
+When it cannot, it reads all of them once, and the browser then remembers the oldest one that is
+still ongoing, so that a later visit stops there. That number is a fact about the chain and is
+kept only in the browser.
+
 Runtimes that are in no release are checked less. A local runtime file is hashed in the browser,
 and its chain and version are read from the runtime itself, but nothing tells whether it is the
 build that it should be. A runtime given by its hash alone, pasted or in a shared link, is not
