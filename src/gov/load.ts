@@ -8,14 +8,17 @@ import {
   COLLECTIVES_BLOCK_MS,
   collectivesApi,
   CHAINS,
+  chainsOf,
   getClient,
   type Network,
   NETWORK_IDS,
   NETWORKS,
   RELAY_BLOCK_MS,
+  warmClient,
 } from "../chains"
 import { formatBalance, formatList } from "../ui/format"
 import { type Curve, delay, threshold } from "./curves"
+import { knownFloor, rememberFloor } from "./floors"
 import {
   type Bounded,
   type LastState,
@@ -117,7 +120,10 @@ export interface Upgrade {
  * referendum that whitelists a call with the public referendum that dispatches it.
  */
 export interface Proposal {
-  /** Key built from the referendum indexes, such as "polkadot-open-1973+fellowship-681". */
+  /**
+   * Key built from the referendum indexes, such as "polkadot-open-1973+fellowship-681". It does
+   * not change when `withWhitelisters` adds a passed Fellowship referendum to an active proposal.
+   */
   id: string
   /** The network the proposal acts on, which a Fellowship referendum reaches over the bridge. */
   network: Network
@@ -262,6 +268,13 @@ export interface Snapshot {
    * are missing, and calls on their chains are not decoded.
    */
   pending: Network[]
+  /**
+   * Whether the page is still to learn, for some whitelisted call of this snapshot, which passed
+   * Fellowship referendum whitelisted it, or that none can be found. `withWhitelisters` looks
+   * for them and clears this. An active proposal has `endedFellowship` once its referendum has
+   * been found, by this search or by an earlier one that `carryWhitelisters` took it from.
+   */
+  whitelistersPending: boolean
   /** Wall-clock time of the read, in milliseconds. */
   loadedAt: number
 }
@@ -420,20 +433,50 @@ export type ScannedInfo = { type: string; value: unknown } | undefined
  * directly. One that waited in a queue and is now deciding is counted by its track, so the scan
  * also goes on until it has found as many deciding referenda on every track as `deciding` says
  * there are.
+ *
+ * A track's count can say more than are deciding, as one did on each network in December 2026.
+ * The pallet lowers it with a call that it schedules for the block after a referendum ends, and
+ * the count stays too high if that call is not dispatched. The scan then looks for a referendum
+ * that is not there, down to index 0. That is still correct, but takes a request for every
+ * `SCAN_CHUNK` referenda. So an earlier scan gives a `floor`, an index below which nothing is
+ * ongoing, and a scan that has read down to it and past the horizon is done whatever the counts
+ * say. A referendum that has ended never becomes ongoing again, so a floor holds for good.
+ *
+ * Only a scan that read every index down to an earlier floor, or to 0, gives a new floor. One
+ * that stopped on the counts gives back the floor that it was given. The counts are read before
+ * the referenda, so a referendum that begins deciding in between can stand in for an older one
+ * on its track, which the scan then does not reach. The next scan finds it, unless a floor above
+ * it ends that scan too.
+ *
+ * A floor is kept between visits, so it rests only on referenda that were seen to have ended. An
+ * entry that is empty, or in a state that the portal does not know, holds the floor down like an
+ * ongoing one. No entry on Polkadot or Kusama was either in December 2026.
+ *
+ * The scan may be asked about some tracks only, by leaving the others out of `deciding` and
+ * `queued`. It then finds every ongoing referendum on the tracks that it is asked about, and the
+ * floor holds for those tracks.
  */
 export async function scanOngoing(opts: {
   count: number
   horizon: number
-  /** How many referenda are deciding on each track, by track ID. */
+  /** How many referenda are deciding on each track that the scan is asked about, by track ID. */
   deciding: Map<number, number>
-  /** Indexes of the referenda in the queues of all tracks. */
+  /** Indexes of the referenda in the queues of those tracks. */
   queued: number[]
+  /** The `floor` that an earlier scan of the same referenda and tracks returned, if any. */
+  floor?: number
   read: (indexes: number[]) => Promise<ScannedInfo[]>
 }): Promise<{
   /** The ongoing referenda, newest first. */
   ongoing: { index: number; info: unknown }[]
   /** The referenda that the scan read and that have ended. Older ones are not among them. */
   ended: { index: number; outcome: Outcome; at: number }[]
+  /**
+   * An index below which no referendum is ongoing. If the scan read every index down to the floor
+   * that it was given, or to 0, it is that of the oldest referendum that was not seen to have
+   * ended, or `count` if there is none. If not, it is the floor that the scan was given.
+   */
+  floor?: number
 }> {
   const ongoing = new Map<number, unknown>()
   const ended: { index: number; outcome: Outcome; at: number }[] = []
@@ -442,23 +485,27 @@ export async function scanOngoing(opts: {
     [...opts.deciding].every(([track, expected]) => (found.get(track) ?? 0) >= expected)
 
   let pastHorizon = false
+  // Every index from this one up has been read.
+  let read = opts.count
+  // The lowest of them whose referendum was not seen to have ended.
+  let unsettled = opts.count
   for (let top = opts.count; top > 0; top -= SCAN_CHUNK) {
     const indexes = Array.from({ length: Math.min(SCAN_CHUNK, top) }, (_, i) => top - 1 - i)
     const values = await opts.read(indexes)
     values.forEach((value, i) => {
-      if (!value) return
-      if (value.type === "Ongoing") {
+      const end = endedOutcome(value)
+      if (!end) unsettled = Math.min(unsettled, indexes[i])
+      if (value?.type === "Ongoing") {
         ongoing.set(indexes[i], value.value)
         const { track, deciding } = value.value as { track: number; deciding?: unknown }
         if (deciding !== undefined) found.set(track, (found.get(track) ?? 0) + 1)
-        return
       }
-      const end = endedOutcome(value)
       if (!end) return
       ended.push({ index: indexes[i], ...end })
       if (end.at < opts.horizon) pastHorizon = true
     })
-    if (pastHorizon && allDecidingFound()) break
+    read = indexes[indexes.length - 1]
+    if (pastHorizon && (allDecidingFound() || read <= (opts.floor ?? 0))) break
   }
 
   const missing = [...new Set(opts.queued)].filter((index) => !ongoing.has(index))
@@ -471,10 +518,16 @@ export async function scanOngoing(opts: {
   return {
     ongoing: [...ongoing].sort(([a], [b]) => b - a).map(([index, info]) => ({ index, info })),
     ended,
+    floor: read <= (opts.floor ?? 0) ? Math.min(unsettled, ...ongoing.keys()) : opts.floor,
   }
 }
 
-/** The public referenda of a network that are still ongoing. See `scanOngoing`. */
+/**
+ * The public referenda of a network that are still ongoing on the shown tracks, among others
+ * that the scan comes by. See `scanOngoing`. The scan is asked about the shown tracks only, so
+ * that a count that is too high on another track does not send it down to index 0. The floor
+ * that it gives is remembered for the scans that follow, on later visits too.
+ */
 async function ongoingReferenda(network: Network, tracks: TrackInfo[], now: number) {
   const api = assetHubApi(network)
   const [count, timeout, decidingCounts, queues] = await Promise.all([
@@ -484,14 +537,19 @@ async function ongoingReferenda(network: Network, tracks: TrackInfo[], now: numb
     api.query.Referenda.TrackQueue.getEntries(),
   ])
   const longest = Math.max(...tracks.map((t) => t.decision_period + t.confirm_period))
-  return scanOngoing({
+  const shown = <T extends { keyArgs: [number] }>(entries: T[]) =>
+    entries.filter(({ keyArgs: [track] }) => OPEN_TRACKS.has(track))
+  const scan = await scanOngoing({
     count,
     horizon: now - (timeout + longest + SCAN_MARGIN),
-    deciding: new Map(decidingCounts.map(({ keyArgs: [track], value }) => [track, value])),
-    queued: queues.flatMap(({ value }) => value.map(([index]) => index)),
+    deciding: new Map(shown(decidingCounts).map(({ keyArgs: [track], value }) => [track, value])),
+    queued: shown(queues).flatMap(({ value }) => value.map(([index]) => index)),
+    floor: knownFloor(network, OPEN_TRACKS, count),
     read: (indexes) =>
       api.query.Referenda.ReferendumInfoFor.getValues(indexes.map((i) => [i] as [number])),
   })
+  if (scan.floor !== undefined) rememberFloor(network, OPEN_TRACKS, scan.floor)
+  return scan
 }
 
 /** The tally of a public referendum as a stage shows it, given the active issuance. */
@@ -911,11 +969,17 @@ async function isWhitelisted(network: Network, hash: string): Promise<boolean | 
  *
  * Polkadot is always read. `networks` says which others to read with it: Leaving Kusama out gives
  * a faster first result, with Kusama listed in `pending`.
+ *
+ * The Fellowship referenda that have passed are not read. `withWhitelisters` adds those that
+ * whitelisted a call of the snapshot.
  */
 export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<Snapshot> {
   const pending = NETWORK_IDS.filter((n) => n !== "polkadot" && !networks.includes(n))
   const included = NETWORK_IDS.filter((n) => !pending.includes(n))
   const unreachable: Network[] = []
+  // A call may lead to any chain of its network. The calls are only known once the referenda
+  // have been read, so the chains are connected to in the meantime.
+  for (const network of included) chainsOf(network).forEach(warmClient)
   const [fellowshipRead, ...openByNetwork] = await Promise.all([
     loadFellowshipStages(pending),
     ...included.map((network) =>
@@ -955,17 +1019,6 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
         return { stage, dispatch, key, partner: key ? requests.get(key) : undefined, whitelisted }
       }),
   )
-  // A whitelisted call with no open Fellowship referendum was whitelisted by one that has passed.
-  const wanted = new Set(
-    opens.flatMap((o) => (o.key && o.whitelisted && !o.partner ? [o.key] : [])),
-  )
-  const passed =
-    wanted.size > 0
-      ? await passedWhitelisters(fellowshipRead.ended, wanted, pending).catch(
-          () => new Map<string, Stage>(),
-        )
-      : new Map<string, Stage>()
-
   const proposals: Proposal[] = []
   for (const { stage, dispatch, key, partner, whitelisted } of opens) {
     const { network } = stage
@@ -984,7 +1037,6 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
         network,
         open: stage,
         fellowship: partner,
-        endedFellowship: partner || !whitelisted ? undefined : passed.get(key),
         fellowshipExtra: partner
           ? effectsBesidesWhitelist(partner.call, network, dispatch.hash)
           : undefined,
@@ -1018,5 +1070,79 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
   const newest = (p: Proposal) => p.open?.index ?? p.fellowship?.index ?? 0
   proposals.sort((a, b) => rank[a.kind] - rank[b.kind] || newest(b) - newest(a))
   const ended = [...openByNetwork.flatMap((read) => read.ended), ...fellowshipRead.ended]
-  return { proposals, fellowshipUncertain, ended, unreachable, pending, loadedAt: Date.now() }
+  return {
+    proposals,
+    fellowshipUncertain,
+    ended,
+    unreachable,
+    pending,
+    whitelistersPending: proposals.some((p) => passedWhitelisterKey(p) !== null),
+    loadedAt: Date.now(),
+  }
+}
+
+/**
+ * The network and hash of the call of an active proposal that a passed Fellowship referendum
+ * whitelisted, as `passedWhitelisters` keys it. Null if the call is not whitelisted, or the
+ * Fellowship referendum that whitelists it is still open.
+ */
+const passedWhitelisterKey = (p: Proposal) =>
+  p.open && !p.fellowship && p.whitelist?.whitelisted ? `${p.network}:${p.whitelist.hash}` : null
+
+/**
+ * The snapshot `next` with what the search for another snapshot found: the passed Fellowship
+ * referendum of each call that both have. It serves two ways around.
+ *
+ * A snapshot that was just read takes them from `previous`, the one on the page. A page that
+ * showed those referenda then keeps showing them while `withWhitelisters` looks for them again,
+ * which also brings their clocks up to date.
+ *
+ * The snapshot on the page takes them from `previous`, a search that has just finished, though
+ * it began for an earlier snapshot. What that search found is then not lost when a read has
+ * replaced the snapshot in the meantime.
+ *
+ * `whitelistersPending` stays set only if a search may yet say something that `next` does not:
+ * about a call that `previous` did not have, or one that it was still looking for. It is never
+ * set here. `next` itself is returned if `previous` adds nothing to it.
+ */
+export function carryWhitelisters(next: Snapshot, previous: Snapshot | null): Snapshot {
+  if (!previous) return next
+  const before = new Map(previous.proposals.map((p) => [passedWhitelisterKey(p), p]))
+  let unknown = false
+  const proposals = next.proposals.map((p) => {
+    const key = passedWhitelisterKey(p)
+    if (key === null || p.endedFellowship) return p
+    const earlier = before.get(key)
+    if (earlier?.endedFellowship) return { ...p, endedFellowship: earlier.endedFellowship }
+    if (!earlier || previous.whitelistersPending) unknown = true
+    return p
+  })
+  const whitelistersPending = next.whitelistersPending && unknown
+  const same =
+    whitelistersPending === next.whitelistersPending &&
+    proposals.every((p, i) => p === next.proposals[i])
+  return same ? next : { ...next, proposals, whitelistersPending }
+}
+
+/**
+ * The snapshot with the passed Fellowship referendum that whitelisted each whitelisted call, as
+ * the `endedFellowship` of its proposal.
+ *
+ * Finding them means reading old state, which can take many times as long as the rest of a
+ * snapshot. So it is apart from `loadSnapshot`, and the page shows the proposals while it runs.
+ * What is read of an ended referendum is kept, so only the first search is slow. A referendum
+ * that cannot be found or read is left out, and a proposal then keeps the one that it was given
+ * with, if any. Never fails.
+ */
+export async function withWhitelisters(snapshot: Snapshot): Promise<Snapshot> {
+  const wanted = new Set(snapshot.proposals.flatMap((p) => passedWhitelisterKey(p) ?? []))
+  if (wanted.size === 0) return snapshot
+  const passed = await passedWhitelisters(snapshot.ended, wanted, snapshot.pending).catch(
+    () => new Map<string, Stage>(),
+  )
+  const proposals = snapshot.proposals.map((p) => {
+    const stage = passed.get(passedWhitelisterKey(p) ?? "")
+    return stage ? { ...p, endedFellowship: stage } : p
+  })
+  return { ...snapshot, proposals, whitelistersPending: false }
 }

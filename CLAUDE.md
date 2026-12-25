@@ -85,7 +85,7 @@ Before adding a storage read, check the metadata of every chain it will run agai
 API or view function that gives the same information. Read storage directly only when there is
 none, and say so in a comment. This applies to the scripts and tests as well as the site.
 
-As of November 2026 almost nothing that the portal reads has such an interface. These are all
+As of December 2026 almost nothing that the portal reads has such an interface. These are all
 storage reads: referenda, votes, preimages, the whitelist, the Fellowship and its members'
 deadlines, evidence, and salaries, the salary asset that Collectives names, balances, pending
 upgrades, identities, and proxies. There are two exceptions. Whether a kind of proxy permits a

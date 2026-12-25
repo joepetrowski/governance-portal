@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { loadFinished } from "./gov/finished"
+import { useEffect, useRef, useState } from "react"
+import { loadFinished, ownFellowshipCards } from "./gov/finished"
 import type { Proposal, Snapshot } from "./gov/load"
 
 /**
@@ -13,12 +13,19 @@ export function useFinished(snapshot: Snapshot | null, linked: string | null) {
     snapshot: Snapshot | null
     linked: string | null
   }>({ finished: [], snapshot: null, linked: null })
+  // The Fellowship referenda that the page shows on cards of their own. These stay while the
+  // snapshot looks for the referenda that whitelisted its calls.
+  const own = useRef<ReadonlySet<number>>(new Set())
 
   useEffect(() => {
     if (!snapshot) return
     let canceled = false
-    loadFinished(snapshot, linked).then(
-      (finished) => !canceled && setResult({ finished, snapshot, linked }),
+    loadFinished(snapshot, linked, own.current).then(
+      (finished) => {
+        if (canceled) return
+        own.current = ownFellowshipCards(finished)
+        setResult({ finished, snapshot, linked })
+      },
       () => !canceled && setResult((last) => ({ ...last, snapshot, linked })),
     )
     return () => {

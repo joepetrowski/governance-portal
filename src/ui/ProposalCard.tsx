@@ -18,6 +18,8 @@ interface Props {
   proposal: Proposal
   /** Whether some open Fellowship referendum could not be read, so that pairing is uncertain. */
   fellowshipUncertain: boolean
+  /** Whether the passed Fellowship referenda that whitelisted calls are still being looked for. */
+  whitelistersPending: boolean
   /** Runtime hashes of recent releases, by which an upgrade's version is recognized. */
   releaseHashes: ReleaseHashes
   statuses: AccountStatus[]
@@ -78,13 +80,16 @@ function FellowshipStage(props: Props) {
   if (!proposal.whitelist) return null
   if (proposal.endedFellowship)
     return <StagePanel stage={proposal.endedFellowship} statusNote="The call is whitelisted" />
-  // The referendum that whitelisted the call could not be found or read. Only that the call is
-  // whitelisted is known, so the note claims no more than that.
+  // The referendum that whitelisted the call is still being looked for, or could not be found or
+  // read. Only that the call is whitelisted is known, so the note claims no more than that.
   if (proposal.whitelist.whitelisted)
     return (
       <StageNote title="Fellowship" badge="Whitelisted">
-        The call is on the whitelist. The Fellowship referendum that whitelisted it could not be
-        found.
+        {`The call is on the whitelist. ${
+          props.whitelistersPending
+            ? "Looking for the Fellowship referendum that whitelisted it…"
+            : "The Fellowship referendum that whitelisted it could not be found."
+        }`}
       </StageNote>
     )
   if (proposal.whitelist.whitelisted === null)

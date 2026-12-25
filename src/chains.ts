@@ -124,8 +124,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     paraId: 1000,
     rpcs: [
       "wss://polkadot-asset-hub-rpc.polkadot.io",
-      "wss://sys.ibp.network/asset-hub-polkadot",
-      "wss://asset-hub-polkadot-rpc.dwellir.com",
+      "wss://asset-hub-polkadot-rpc.n.dwellir.com",
     ],
     runtime: "asset-hub-polkadot",
     specName: "statemint",
@@ -135,10 +134,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "polkadot",
     name: "Collectives",
     paraId: 1001,
-    rpcs: [
-      "wss://polkadot-collectives-rpc.polkadot.io",
-      "wss://sys.ibp.network/collectives-polkadot",
-    ],
+    rpcs: ["wss://polkadot-collectives-rpc.polkadot.io"],
     runtime: "collectives-polkadot",
     specName: "collectives",
     crate: "collectives-polkadot-runtime",
@@ -147,7 +143,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "polkadot",
     name: "Bridge Hub",
     paraId: 1002,
-    rpcs: ["wss://polkadot-bridge-hub-rpc.polkadot.io", "wss://sys.ibp.network/bridgehub-polkadot"],
+    rpcs: ["wss://polkadot-bridge-hub-rpc.polkadot.io"],
     runtime: "bridge-hub-polkadot",
     specName: "bridge-hub-polkadot",
     crate: "bridge-hub-polkadot-runtime",
@@ -156,7 +152,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "polkadot",
     name: "People",
     paraId: 1004,
-    rpcs: ["wss://polkadot-people-rpc.polkadot.io", "wss://sys.ibp.network/people-polkadot"],
+    rpcs: ["wss://polkadot-people-rpc.polkadot.io"],
     runtime: "people-polkadot",
     specName: "people-polkadot",
     crate: "people-polkadot-runtime",
@@ -165,7 +161,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "polkadot",
     name: "Coretime",
     paraId: 1005,
-    rpcs: ["wss://polkadot-coretime-rpc.polkadot.io", "wss://sys.ibp.network/coretime-polkadot"],
+    rpcs: ["wss://polkadot-coretime-rpc.polkadot.io"],
     runtime: "coretime-polkadot",
     specName: "coretime-polkadot",
     crate: "coretime-polkadot-runtime",
@@ -200,11 +196,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "kusama",
     name: "Asset Hub",
     paraId: 1000,
-    rpcs: [
-      "wss://kusama-asset-hub-rpc.polkadot.io",
-      "wss://sys.ibp.network/asset-hub-kusama",
-      "wss://asset-hub-kusama-rpc.n.dwellir.com",
-    ],
+    rpcs: ["wss://kusama-asset-hub-rpc.polkadot.io", "wss://asset-hub-kusama-rpc.n.dwellir.com"],
     runtime: "asset-hub-kusama",
     specName: "statemine",
     crate: "asset-hub-kusama-runtime",
@@ -213,7 +205,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "kusama",
     name: "Encointer",
     paraId: 1001,
-    rpcs: ["wss://kusama.api.encointer.org", "wss://sys.ibp.network/encointer-kusama"],
+    rpcs: ["wss://kusama.api.encointer.org"],
     runtime: "encointer-kusama",
     specName: "encointer-parachain",
     crate: "encointer-kusama-runtime",
@@ -222,7 +214,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "kusama",
     name: "Bridge Hub",
     paraId: 1002,
-    rpcs: ["wss://kusama-bridge-hub-rpc.polkadot.io", "wss://sys.ibp.network/bridgehub-kusama"],
+    rpcs: ["wss://kusama-bridge-hub-rpc.polkadot.io"],
     runtime: "bridge-hub-kusama",
     specName: "bridge-hub-kusama",
     crate: "bridge-hub-kusama-runtime",
@@ -231,7 +223,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "kusama",
     name: "People",
     paraId: 1004,
-    rpcs: ["wss://kusama-people-rpc.polkadot.io", "wss://sys.ibp.network/people-kusama"],
+    rpcs: ["wss://kusama-people-rpc.polkadot.io"],
     runtime: "people-kusama",
     specName: "people-kusama",
     crate: "people-kusama-runtime",
@@ -240,7 +232,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     network: "kusama",
     name: "Coretime",
     paraId: 1005,
-    rpcs: ["wss://kusama-coretime-rpc.polkadot.io", "wss://sys.ibp.network/coretime-kusama"],
+    rpcs: ["wss://kusama-coretime-rpc.polkadot.io"],
     runtime: "coretime-kusama",
     specName: "coretime-kusama",
     crate: "coretime-kusama-runtime",
@@ -313,6 +305,19 @@ export function getClient(chain: ChainId): PolkadotClient {
     clients.set(chain, client)
   }
   return client
+}
+
+/**
+ * Start connecting to a chain and reading its runtime, without waiting for either, so that a
+ * read or a call to decode finds them ready. A client does both as soon as it is created. Does
+ * nothing for a chain that cannot be connected to: Whatever reads it later reports that.
+ */
+export function warmClient(chain: ChainId): void {
+  try {
+    getClient(chain)
+  } catch {
+    // The connections are closed, or the chain has no endpoint.
+  }
 }
 
 let holds = 0
