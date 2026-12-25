@@ -125,7 +125,7 @@ export const CHAINS: Record<ChainId, ChainConfig> = {
     rpcs: [
       "wss://polkadot-asset-hub-rpc.polkadot.io",
       "wss://sys.ibp.network/asset-hub-polkadot",
-      "wss://asset-hub-polkadot-rpc.dwellir.com",
+      "wss://asset-hub-polkadot-rpc.n.dwellir.com",
     ],
     runtime: "asset-hub-polkadot",
     specName: "statemint",
