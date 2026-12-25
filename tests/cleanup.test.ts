@@ -2,7 +2,14 @@
 // and `update_lock` in `pallet-conviction-voting`.
 
 import { describe, expect, it } from "vitest"
-import { cleanupFrom, needsCleanup, type VotingState } from "../src/gov/cleanup"
+import {
+  type Cleanup,
+  cleanupFrom,
+  needsCleanup,
+  ownerKey,
+  stillHolds,
+  type VotingState,
+} from "../src/gov/cleanup"
 
 const ADDRESS = "1eTPAR2TuqLyidmPT9rMmuycHVm9s9czu78sePqg2KHMDrE"
 const PERIOD = 100
@@ -56,6 +63,7 @@ const run = (parts: {
     ]),
     now: parts.now ?? NOW,
     loadedAt: 0,
+    startedAt: 0,
   })
 
 describe("votes on referenda that are still open", () => {
@@ -219,5 +227,27 @@ describe("what remains locked", () => {
     expect(result.tracks).toEqual([WHITELIST])
     expect(result.lockedNow).toBe(25n)
     expect(result.lockedAfter).toBe(0n)
+  })
+})
+
+describe("stillHolds", () => {
+  const OWNER = "13TRAXTALwNp5vApqwiE74fg8G8ypMyaF9TxRfs4RwrCwxUE"
+  // The same account as `OWNER`, as a wallet writes it, with the generic prefix.
+  const GENERIC = "5EX82CC6VA7LePAJtJfDxuqXGe9L84RSAejUGNshsrpgmTsV"
+  const cleanup = (startedAt: number, change: Partial<Cleanup> = {}) =>
+    ({ network: "polkadot", address: OWNER, startedAt, ...change }) as Cleanup
+
+  it("holds until a transaction clears the votes of its account, and again once read anew", () => {
+    const cleared = new Map([[ownerKey(cleanup(0)), 1_000]])
+    expect(stillHolds(cleanup(999), new Map())).toBe(true)
+    expect(stillHolds(cleanup(999), cleared)).toBe(false)
+    expect(stillHolds(cleanup(1_000), cleared)).toBe(true)
+  })
+
+  it("is of one account on one network, however the address is written", () => {
+    const cleared = new Map([[ownerKey(cleanup(0)), 1_000]])
+    expect(ownerKey(cleanup(0, { address: GENERIC }))).toBe(ownerKey(cleanup(0)))
+    expect(stillHolds(cleanup(5, { address: GENERIC }), cleared)).toBe(false)
+    expect(stillHolds(cleanup(5, { network: "kusama" }), cleared)).toBe(true)
   })
 })

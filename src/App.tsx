@@ -4,7 +4,6 @@ import { findByAnchor, parseAnchor, type Proposal, proposalAnchor } from "./gov/
 import { type Fellowship, FellowshipContext } from "./actor"
 import { NamesContext } from "./names"
 import { actorsFor, pickActor } from "./gov/proxy"
-import { needsCleanup } from "./gov/cleanup"
 import { CleanupPanel } from "./ui/CleanupPanel"
 import { formatTime } from "./ui/format"
 import { ActingFor } from "./ui/ActingFor"
@@ -144,6 +143,8 @@ export default function App() {
 
           <MemberBar snapshot={snapshot} onChanged={refresh} />
 
+          <CleanupPanel cleanups={cleanups} onCleaned={refresh} />
+
           {error && (
             <p className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
               Could not read chain state: {error}.{" "}
@@ -171,8 +172,6 @@ export default function App() {
               onApplied={refresh}
             />
           )}
-
-          <CleanupPanel cleanups={cleanups} onCleaned={refresh} />
 
           {snapshot?.unreachable.map((network) => (
             <p key={network} className="mb-4 text-sm text-amber-800 dark:text-amber-300">
@@ -251,14 +250,7 @@ export default function App() {
           )}
 
           <footer className="mt-6 text-xs text-zinc-500 dark:text-zinc-400">
-            {snapshot && (
-              <p>
-                Read from chain state at {formatTime(snapshot.loadedAt)}.
-                {cleanups.length > 0 &&
-                  !cleanups.some(needsCleanup) &&
-                  " No finished votes or expired locks to clear."}
-              </p>
-            )}
+            {snapshot && <p>Read from chain state at {formatTime(snapshot.loadedAt)}.</p>}
             <p className="mt-1">
               The portal is open source.{" "}
               <a
