@@ -8,11 +8,13 @@ import {
   COLLECTIVES_BLOCK_MS,
   collectivesApi,
   CHAINS,
+  chainsOf,
   getClient,
   type Network,
   NETWORK_IDS,
   NETWORKS,
   RELAY_BLOCK_MS,
+  warmClient,
 } from "../chains"
 import { formatBalance, formatList } from "../ui/format"
 import { type Curve, delay, threshold } from "./curves"
@@ -975,6 +977,9 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
   const pending = NETWORK_IDS.filter((n) => n !== "polkadot" && !networks.includes(n))
   const included = NETWORK_IDS.filter((n) => !pending.includes(n))
   const unreachable: Network[] = []
+  // A call may lead to any chain of its network. The calls are only known once the referenda
+  // have been read, so the chains are connected to in the meantime.
+  for (const network of included) chainsOf(network).forEach(warmClient)
   const [fellowshipRead, ...openByNetwork] = await Promise.all([
     loadFellowshipStages(pending),
     ...included.map((network) =>

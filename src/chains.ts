@@ -315,6 +315,19 @@ export function getClient(chain: ChainId): PolkadotClient {
   return client
 }
 
+/**
+ * Start connecting to a chain and reading its runtime, without waiting for either, so that a
+ * read or a call to decode finds them ready. A client does both as soon as it is created. Does
+ * nothing for a chain that cannot be connected to: Whatever reads it later reports that.
+ */
+export function warmClient(chain: ChainId): void {
+  try {
+    getClient(chain)
+  } catch {
+    // The connections are closed, or the chain has no endpoint.
+  }
+}
+
 let holds = 0
 
 /**
