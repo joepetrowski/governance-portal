@@ -31,21 +31,19 @@ import { useWallet } from "./wallet"
  * member, the release wizard, approved upgrades, pending cleanup, and the open proposals.
  */
 export default function App() {
-  const { snapshot, read, error, refresh } = useSnapshot()
+  const { snapshot, error, refresh } = useSnapshot()
   const wallet = useWallet()
-  // What is read once for every snapshot follows `read`, so that it is not read again when the
-  // passed Fellowship referenda are added to the snapshot.
   const statuses = useAccountStatuses(
     wallet.accounts.map((a) => a.address),
-    read,
+    snapshot,
   )
   // The Fellowship members that the wallet's accounts act for by proxy, with their ranks and
   // votes. The selected account acts in the Fellowship as itself or as one of them.
   const proxies = useMemberProxies(
     wallet.accounts.map((a) => a.address),
-    read,
+    snapshot,
   )
-  const proxied = useAccountStatuses([...new Set(proxies.usable.map((p) => p.real))], read)
+  const proxied = useAccountStatuses([...new Set(proxies.usable.map((p) => p.real))], snapshot)
   // Whom the visitor chose to act as, for each account that signs.
   const [chosen, setChosen] = useState<Record<string, string>>({})
   const signer = wallet.selected?.address
@@ -63,7 +61,7 @@ export default function App() {
     }
   }, [signer, statuses, proxies, proxied, chosen, wallet.accounts])
 
-  const chainUpgrades = useChainUpgrades(read)
+  const chainUpgrades = useChainUpgrades(snapshot)
   // Release notes are read only when an upgrade is on the page to be named.
   const releaseHashes = useReleaseHashes(
     chainUpgrades.length > 0 || (snapshot?.proposals.some((p) => p.upgrades.length > 0) ?? false),
@@ -98,37 +96,32 @@ export default function App() {
   const proposals = snapshot?.proposals.filter((p) => visible(p, shown)) ?? []
   const finishedShown = finished.filter((p) => visible(p, shown))
 
-  // The page scrolls to the card the first time it is there, and again if the referendum moves to
-  // another card, as a Fellowship one does when it is found to have whitelisted the call of an
-  // active proposal. After that the browser follows links to cards by itself.
+  // The page scrolls to the card the first time it is there. After that the browser follows links
+  // to cards by itself.
   const targetShown =
     target !== undefined && (proposals.includes(target) || finishedShown.includes(target))
   const reached = useRef<string | null>(null)
   useEffect(() => {
-    if (!target || !targetShown) return
-    const card = proposalAnchor(target)
-    if (reached.current === `${anchor} ${card}`) return
-    reached.current = `${anchor} ${card}`
-    document.getElementById(card)?.scrollIntoView()
+    if (!target || !targetShown || reached.current === anchor) return
+    reached.current = anchor
+    document.getElementById(proposalAnchor(target))?.scrollIntoView()
   }, [anchor, target, targetShown])
   // A link to a referendum that is not listed is said to be so, once its network and the finished
-  // referenda have been read. A Fellowship referendum may still turn up as the one that
-  // whitelisted a call, for as long as those are being looked for.
+  // referenda have been read.
   const linked = anchor ? parseAnchor(anchor) : null
   const missing =
     snapshot &&
     finishedRead &&
     linked &&
     !target &&
-    (linked.where === "fellowship"
-      ? !snapshot.whitelistersPending
-      : !(snapshot.pending.includes(linked.where) || snapshot.unreachable.includes(linked.where)))
+    (linked.where === "fellowship" ||
+      !(snapshot.pending.includes(linked.where) || snapshot.unreachable.includes(linked.where)))
       ? `${linked.where === "fellowship" ? "Fellowship" : NETWORKS[linked.where].name} referendum #${linked.index}`
       : null
 
   const cleanups = useCleanups(
     wallet.accounts.map((a) => a.address),
-    read,
+    snapshot,
   )
 
   return (
@@ -149,7 +142,7 @@ export default function App() {
             </p>
           </header>
 
-          <MemberBar snapshot={read} onChanged={refresh} />
+          <MemberBar snapshot={snapshot} onChanged={refresh} />
 
           {error && (
             <p className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
@@ -227,7 +220,6 @@ export default function App() {
                 key={proposalAnchor(proposal)}
                 proposal={proposal}
                 fellowshipUncertain={snapshot?.fellowshipUncertain ?? true}
-                whitelistersPending={snapshot?.whitelistersPending ?? false}
                 releaseHashes={releaseHashes ?? {}}
                 statuses={statuses}
                 linked={proposal === target}
@@ -248,7 +240,6 @@ export default function App() {
                     key={proposalAnchor(proposal)}
                     proposal={proposal}
                     fellowshipUncertain={snapshot?.fellowshipUncertain ?? true}
-                    whitelistersPending={false}
                     releaseHashes={releaseHashes ?? {}}
                     statuses={statuses}
                     linked={proposal === target}

@@ -18,7 +18,7 @@ import {
   relay,
 } from "@polkadot-api/descriptors"
 import type { PolkadotClient } from "polkadot-api"
-import { createWsClient } from "polkadot-api/ws"
+import { createWsClient, WsEvent } from "polkadot-api/ws"
 import { orReject } from "./util"
 
 /** A network: a relay chain with its system parachains, governed as one. */
@@ -285,7 +285,58 @@ export const COLLECTIVES_BLOCK_MS = 12_000
 
 const DECODE_TIMEOUT_MS = 20_000
 
+/**
+ * How long a chain may take to send its first block, once connected, before the connection is
+ * given up for another. Nodes sent it within 0.2 seconds of connecting when this was set.
+ */
+export const FIRST_BLOCK_MS = 3_000
+/**
+ * The longest that `firstBlockWatch` waits for a first block. A connection that is given up
+ * after this long is the last: The one that follows is left alone.
+ */
+export const FIRST_BLOCK_MAX_MS = 24_000
+
+/**
+ * Watches a new connection to a chain until the chain has sent a block, and calls `change` to
+ * try another connection each time one has been open for too long without a block.
+ *
+ * A public endpoint is several nodes behind one address, and now and then a connection lands on
+ * one that accepts it and then sends its first block many seconds later, or not at all. In
+ * December 2026 about one connection in 10 to Polkadot Asset Hub took six to 15 seconds. The
+ * client itself moves on only from an endpoint that does not connect, or that has been silent
+ * for 40 seconds.
+ *
+ * The wait starts at `wait` milliseconds and doubles with every change. Once a connection has
+ * been given `FIRST_BLOCK_MAX_MS` and is changed too, the watch ends, and the client's own rules
+ * apply to the connection that follows. A network on which every first block takes longer than
+ * that is then slow, and not kept from ever finishing.
+ */
+export function firstBlockWatch(change: () => void, wait = FIRST_BLOCK_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let ms = wait
+  let done = false
+  return {
+    /** To be called with every change of the connection: whether it is open now. */
+    connected(open: boolean) {
+      clearTimeout(timer)
+      if (done || !open) return
+      timer = setTimeout(() => {
+        if (ms >= FIRST_BLOCK_MAX_MS) done = true
+        ms *= 2
+        change()
+      }, ms)
+    },
+    /** To be called once the chain has sent a block, or the client is closed. */
+    stop() {
+      done = true
+      clearTimeout(timer)
+    },
+  }
+}
+
 const clients = new Map<ChainId, PolkadotClient>()
+// What ends the watch for the first block of each client.
+const watches = new Map<ChainId, () => void>()
 let suspended = false
 
 /**
@@ -299,10 +350,19 @@ export function getClient(chain: ChainId): PolkadotClient {
   if (!client) {
     const { rpcs, name } = CHAINS[chain]
     if (rpcs.length === 0) throw new Error(`No RPC endpoint configured for ${name}`)
+    // A connection that sends no block is given up for the next endpoint, or for another
+    // connection to the only one, which may reach another node.
+    const watch = firstBlockWatch(() => created.switch())
     // `getMetadata` lets the client use the bundled metadata when the on-chain code hash still
     // matches, instead of downloading it.
-    client = createWsClient(rpcs, { getMetadata })
+    const created = createWsClient(rpcs, {
+      getMetadata,
+      onStatusChanged: (status) => watch.connected(status.type === WsEvent.CONNECTED),
+    })
+    created.getFinalizedBlock().then(watch.stop, watch.stop)
+    client = created
     clients.set(chain, client)
+    watches.set(chain, watch.stop)
   }
   return client
 }
@@ -343,6 +403,8 @@ export function holdClients(): () => void {
 export function closeClients(): boolean {
   if (holds > 0) return false
   suspended = true
+  for (const stop of watches.values()) stop()
+  watches.clear()
   for (const client of clients.values()) client.destroy()
   clients.clear()
   return true

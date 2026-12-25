@@ -33,8 +33,8 @@ The portal:
   for it, by signing a message (not a transaction). For a system upgrade to a Fellowship release,
   and the Fellowship referendum that whitelists it, the fields start from a template. On a
   Fellowship referendum, a proxy of the submitter can sign for it.
-- Keeps showing a Fellowship referendum after it has passed, with its final tally, while the public
-  referendum that it whitelisted is open.
+- Notes on a public referendum that its call is already on the Whitelist, in place of a
+  Fellowship referendum to vote on.
 - Keeps a referendum on the page for 24 hours after it ends, with how it ended and its final
   tally. A link to a referendum that ended earlier still opens it, with a note that its call is decoded
   with the current runtimes. Both need an RPC node that keeps
@@ -69,6 +69,10 @@ To find the ongoing referenda, the portal reads from the newest down, and can us
 When it cannot, it reads all of them once, and the browser then remembers the oldest one that is
 still ongoing, so that a later visit stops there. That number is a fact about the chain and is
 kept only in the browser.
+
+The portal reads from public RPC endpoints. A connection that is open but has sent no block after
+three seconds is given up for the chain's next endpoint, or for a new connection to its only one.
+The wait doubles each time, up to 24 seconds, and the connection after that is left alone.
 
 Runtimes that are in no release are checked less. A local runtime file is hashed in the browser,
 and its chain and version are read from the runtime itself, but nothing tells whether it is the

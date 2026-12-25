@@ -212,7 +212,6 @@ describe("finishedProposals", () => {
     const proposals = finishedProposals(
       [fellowshipStage, publicStage],
       new Map([[key, fellowshipStage]]),
-      new Set(),
     )
     expect(proposals).toHaveLength(1)
     const [proposal] = proposals
@@ -235,21 +234,20 @@ describe("finishedProposals", () => {
     })
     const publicStage = await open()
     const key = `polkadot:${whitelistDispatch(publicStage)?.hash}`
-    const proposals = finishedProposals([late, publicStage], new Map([[key, late]]), new Set())
+    const proposals = finishedProposals([late, publicStage], new Map([[key, late]]))
     expect(proposals.map((p) => [p.open?.index, p.endedFellowship?.index])).toEqual([
       [undefined, 681],
       [1973, undefined],
     ])
   })
 
-  it("gives a Fellowship referendum its own card, unless it is shown elsewhere", async () => {
+  it("gives a Fellowship referendum that is joined with no public one its own card", async () => {
     const stage = await fellowship(fixtures.fellowship679)
-    const [alone] = finishedProposals([stage], new Map(), new Set())
+    const [alone] = finishedProposals([stage], new Map())
     expect(alone.endedFellowship).toBe(stage)
     expect(alone.open).toBeUndefined()
     expect(isFinished(alone)).toBe(true)
     expect(proposalAnchor(alone)).toBe("fellowship-681")
-    expect(finishedProposals([stage], new Map(), new Set([681]))).toEqual([])
   })
 
   it("puts the one that ended last first", async () => {
@@ -257,7 +255,6 @@ describe("finishedProposals", () => {
     const proposals = finishedProposals(
       [await fellowship(fixtures.fellowship679), await open()],
       new Map(),
-      new Set(),
     )
     expect(proposals.map(proposalAnchor)).toEqual(["polkadot-1973", "fellowship-681"])
   })

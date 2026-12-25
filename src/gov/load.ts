@@ -120,10 +120,7 @@ export interface Upgrade {
  * referendum that whitelists a call with the public referendum that dispatches it.
  */
 export interface Proposal {
-  /**
-   * Key built from the referendum indexes, such as "polkadot-open-1973+fellowship-681". It does
-   * not change when `withWhitelisters` adds a passed Fellowship referendum to an active proposal.
-   */
+  /** Key built from the referendum indexes, such as "polkadot-open-1973+fellowship-681". */
   id: string
   /** The network the proposal acts on, which a Fellowship referendum reaches over the bridge. */
   network: Network
@@ -140,9 +137,9 @@ export interface Proposal {
    */
   fellowshipExtra: number
   /**
-   * A Fellowship referendum that has ended and could still be read, when `fellowship` is not set.
-   * In an active proposal, it is the one that whitelisted the call, and is set only when the call
-   * is whitelisted. In a finished proposal, it is the proposal's Fellowship referendum.
+   * The Fellowship referendum of a finished proposal, which has ended and could still be read.
+   * An active proposal has none: Of a call that the Fellowship whitelisted earlier, it says only
+   * that the call is on the whitelist.
    */
   endedFellowship?: Stage
   /** The public referendum, if there is one. In a finished proposal, it has ended. */
@@ -268,13 +265,6 @@ export interface Snapshot {
    * are missing, and calls on their chains are not decoded.
    */
   pending: Network[]
-  /**
-   * Whether the page is still to learn, for some whitelisted call of this snapshot, which passed
-   * Fellowship referendum whitelisted it, or that none can be found. `withWhitelisters` looks
-   * for them and clears this. An active proposal has `endedFellowship` once its referendum has
-   * been found, by this search or by an earlier one that `carryWhitelisters` took it from.
-   */
-  whitelistersPending: boolean
   /** Wall-clock time of the read, in milliseconds. */
   loadedAt: number
 }
@@ -970,8 +960,8 @@ async function isWhitelisted(network: Network, hash: string): Promise<boolean | 
  * Polkadot is always read. `networks` says which others to read with it: Leaving Kusama out gives
  * a faster first result, with Kusama listed in `pending`.
  *
- * The Fellowship referenda that have passed are not read. `withWhitelisters` adds those that
- * whitelisted a call of the snapshot.
+ * The Fellowship referenda that have passed are not read. Of a call that one of them
+ * whitelisted, an active proposal says only that it is on the whitelist.
  */
 export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<Snapshot> {
   const pending = NETWORK_IDS.filter((n) => n !== "polkadot" && !networks.includes(n))
@@ -1076,73 +1066,6 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
     ended,
     unreachable,
     pending,
-    whitelistersPending: proposals.some((p) => passedWhitelisterKey(p) !== null),
     loadedAt: Date.now(),
   }
-}
-
-/**
- * The network and hash of the call of an active proposal that a passed Fellowship referendum
- * whitelisted, as `passedWhitelisters` keys it. Null if the call is not whitelisted, or the
- * Fellowship referendum that whitelists it is still open.
- */
-const passedWhitelisterKey = (p: Proposal) =>
-  p.open && !p.fellowship && p.whitelist?.whitelisted ? `${p.network}:${p.whitelist.hash}` : null
-
-/**
- * The snapshot `next` with what the search for another snapshot found: the passed Fellowship
- * referendum of each call that both have. It serves two ways around.
- *
- * A snapshot that was just read takes them from `previous`, the one on the page. A page that
- * showed those referenda then keeps showing them while `withWhitelisters` looks for them again,
- * which also brings their clocks up to date.
- *
- * The snapshot on the page takes them from `previous`, a search that has just finished, though
- * it began for an earlier snapshot. What that search found is then not lost when a read has
- * replaced the snapshot in the meantime.
- *
- * `whitelistersPending` stays set only if a search may yet say something that `next` does not:
- * about a call that `previous` did not have, or one that it was still looking for. It is never
- * set here. `next` itself is returned if `previous` adds nothing to it.
- */
-export function carryWhitelisters(next: Snapshot, previous: Snapshot | null): Snapshot {
-  if (!previous) return next
-  const before = new Map(previous.proposals.map((p) => [passedWhitelisterKey(p), p]))
-  let unknown = false
-  const proposals = next.proposals.map((p) => {
-    const key = passedWhitelisterKey(p)
-    if (key === null || p.endedFellowship) return p
-    const earlier = before.get(key)
-    if (earlier?.endedFellowship) return { ...p, endedFellowship: earlier.endedFellowship }
-    if (!earlier || previous.whitelistersPending) unknown = true
-    return p
-  })
-  const whitelistersPending = next.whitelistersPending && unknown
-  const same =
-    whitelistersPending === next.whitelistersPending &&
-    proposals.every((p, i) => p === next.proposals[i])
-  return same ? next : { ...next, proposals, whitelistersPending }
-}
-
-/**
- * The snapshot with the passed Fellowship referendum that whitelisted each whitelisted call, as
- * the `endedFellowship` of its proposal.
- *
- * Finding them means reading old state, which can take many times as long as the rest of a
- * snapshot. So it is apart from `loadSnapshot`, and the page shows the proposals while it runs.
- * What is read of an ended referendum is kept, so only the first search is slow. A referendum
- * that cannot be found or read is left out, and a proposal then keeps the one that it was given
- * with, if any. Never fails.
- */
-export async function withWhitelisters(snapshot: Snapshot): Promise<Snapshot> {
-  const wanted = new Set(snapshot.proposals.flatMap((p) => passedWhitelisterKey(p) ?? []))
-  if (wanted.size === 0) return snapshot
-  const passed = await passedWhitelisters(snapshot.ended, wanted, snapshot.pending).catch(
-    () => new Map<string, Stage>(),
-  )
-  const proposals = snapshot.proposals.map((p) => {
-    const stage = passed.get(passedWhitelisterKey(p) ?? "")
-    return stage ? { ...p, endedFellowship: stage } : p
-  })
-  return { ...snapshot, proposals, whitelistersPending: false }
 }

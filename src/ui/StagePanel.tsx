@@ -166,18 +166,17 @@ function Badge(props: { green: boolean; children: string }) {
 /**
  * One referendum: status, approval and support against their thresholds, time elapsed, and decision
  * deposit. `children` go below, which is where the vote controls are placed. A referendum that has
- * ended shows its final tally, and no deposit. `statusNote` is added to the status line.
+ * ended shows its final tally, and no deposit.
  */
 export function StagePanel(props: {
   stage: Stage
-  statusNote?: string
   depositAction?: ReactNode
   children?: ReactNode
 }) {
   const { stage, children } = props
   const status = statusLine(stage)
   const label = status.label
-  const detail = props.statusNote ? `${status.detail} · ${props.statusNote}` : status.detail
+  const detail = status.detail
   const ended = stage.status.phase === "ended"
   const passed = stage.status.phase === "ended" && stage.status.outcome === "approved"
   const heading = stage.body === "fellowship" ? "Fellowship referendum" : "Public referendum"
