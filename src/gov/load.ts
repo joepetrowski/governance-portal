@@ -846,7 +846,11 @@ function upgradesIn(call: CallNode | null): Upgrade[] {
 /** How a node is named in a title. Backticks mark code, which the interface shows preformatted. */
 const nameOf = (n: CallNode) => (n.xcm ? `XCM \`${n.name}\`` : `\`${n.pallet}.${n.name}\``)
 
-function describe(call: CallNode | null): string {
+/**
+ * What a call does, by the names of the calls that it leads to and their chains, as in
+ * "`Treasury.spend` on Asset Hub". Code is marked with backticks.
+ */
+export function describeCall(call: CallNode | null): string {
   if (!call) return "Proposal not available"
   if (call.undecoded) return "Undecoded call"
   const leaves = effects(call).filter((n) => !n.undecoded)
@@ -901,7 +905,7 @@ export function makeProposal(parts: {
     upgrades.length > 0
       ? `Runtime upgrade of ${chains.length === 1 ? chains[0] : `${chains.length} chains`}` +
         (otherEffects > 0 ? ` and ${others}` : "")
-      : (parts.fallbackTitle ?? describe(parts.call))
+      : (parts.fallbackTitle ?? describeCall(parts.call))
   return {
     id: [
       parts.open && `${parts.network}-open-${parts.open.index}`,

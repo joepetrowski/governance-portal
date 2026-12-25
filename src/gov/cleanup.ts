@@ -236,10 +236,10 @@ export function cleanupFrom(address: string, network: Network, state: VotingStat
 }
 
 /**
- * One batch that removes up to `MAX_REMOVALS` stale votes and then unlocks every affected track.
- * Removing a vote that is still locked loses nothing: The lock stays until it expires.
+ * The calls that remove up to `MAX_REMOVALS` stale votes and then unlock every affected track, on
+ * the Asset Hub of the cleanup's network.
  */
-export function cleanupTx(cleanup: Cleanup) {
+export function cleanupCalls(cleanup: Cleanup) {
   const api = assetHubApi(cleanup.network)
   const removals = cleanup.stale.slice(0, MAX_REMOVALS)
   // Tracks with removals in this batch, and tracks whose lock is already too high.
@@ -247,17 +247,22 @@ export function cleanupTx(cleanup: Cleanup) {
     ...removals.map((v) => v.trackId),
     ...cleanup.tracks.filter((t) => !cleanup.stale.some((v) => v.trackId === t)),
   ])
-  return api.tx.Utility.batch_all({
-    calls: [
-      ...removals.map(
-        (v) =>
-          api.tx.ConvictionVoting.remove_vote({ class: v.trackId, index: v.index }).decodedCall,
-      ),
-      ...[...tracks].map(
-        (t) =>
-          api.tx.ConvictionVoting.unlock({ class: t, target: MultiAddress.Id(cleanup.address) })
-            .decodedCall,
-      ),
-    ],
-  })
+  return [
+    ...removals.map(
+      (v) => api.tx.ConvictionVoting.remove_vote({ class: v.trackId, index: v.index }).decodedCall,
+    ),
+    ...[...tracks].map(
+      (t) =>
+        api.tx.ConvictionVoting.unlock({ class: t, target: MultiAddress.Id(cleanup.address) })
+          .decodedCall,
+    ),
+  ]
+}
+
+/**
+ * One batch of `cleanupCalls`. Removing a vote that is still locked loses nothing: The lock stays
+ * until it expires.
+ */
+export function cleanupTx(cleanup: Cleanup) {
+  return assetHubApi(cleanup.network).tx.Utility.batch_all({ calls: cleanupCalls(cleanup) })
 }

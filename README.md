@@ -49,6 +49,11 @@ The portal:
 - Prompts to apply an authorized upgrade when one is pending, from the release or from a local
   file.
 - Prompts to clear votes and locks on a connected account.
+- Looks, when asked, for the deposits that the wallet's accounts can take back: the decision and
+  submission deposits of finished referenda, and the deposits of preimages that they noted. Each
+  account takes back what is ticked in one batch per chain. A preimage that an open referendum
+  or a scheduled call needs is marked and is not ticked. What is found can be acted on for five
+  minutes, and is then read again.
 
 ## Design
 
