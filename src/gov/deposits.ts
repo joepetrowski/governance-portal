@@ -39,7 +39,15 @@
 // Clearing them returns nothing.
 
 import { fromHex } from "polkadot-api/utils"
-import { assetHubApi, CHAINS, type ChainId, collectivesApi, holdClients, NETWORKS } from "../chains"
+import {
+  assetHubApi,
+  CHAINS,
+  type ChainId,
+  collectivesApi,
+  getClient,
+  holdClients,
+  NETWORKS,
+} from "../chains"
 import { formatList } from "../ui/format"
 import { orNothing, orReject } from "../util"
 import { type Cleanup, cleanupCalls } from "./cleanup"
@@ -195,11 +203,23 @@ export interface AccountDeposits {
 export interface Found {
   /** What each account can take back on each chain. A pair with nothing to take is left out. */
   accounts: AccountDeposits[]
-  /** Wall-clock time at which the chains were read, in milliseconds. */
+  /**
+   * Wall-clock time at which the search began, in milliseconds. What it found is no newer than
+   * that.
+   */
   loadedAt: number
   /** Chains outside Polkadot that could not be read. What is on them is not in `accounts`. */
   unread: ChainId[]
+  /**
+   * The open referenda and deferred dispatches of which some content is not on chain, such as a
+   * referendum whose preimage nobody has noted. A preimage that such a call names cannot be
+   * marked.
+   */
+  unknown: HolderRef[]
 }
+
+/** Where a call that is yet to be made is held: the chain, the holder, and its index there. */
+export type HolderRef = Pick<PendingCall, "chain" | "body" | "index">
 
 /** A preimage that is on a chain. */
 export interface Noted {
@@ -374,6 +394,9 @@ export function usesOf(hash: string, chain: ChainId, pending: PendingCall[]): Us
  * content names another, as a call to dispatch a whitelisted call does if the whitelisted call
  * funds a bounty. Each preimage that a call contains the hash of is read and added as content of
  * the same holder, and followed in turn, `FOLLOW_DEPTH` times at most.
+ *
+ * A preimage that `read` does not find is added as content that is unknown. A read that fails
+ * fails the whole: What the preimage names would otherwise pass for needed by nothing.
  */
 export async function withNamed(
   pending: PendingCall[],
@@ -398,7 +421,7 @@ export async function withNamed(
             body,
             index,
             hash: null,
-            bytes: (await read(preimage).catch(() => undefined)) ?? null,
+            bytes: (await read(preimage)) ?? null,
             metadata: null,
           }))(),
         ]
@@ -459,22 +482,25 @@ export const holderLabel = (ref: { chain: ChainId; body: Holder; index: number }
   return `${whose} referendum #${ref.index}`
 }
 
-type Entries<K, V> = { getEntries: () => Promise<{ keyArgs: [K]; value: V }[]> }
+/** The block at which a chain is read. */
+type At = { at: string }
+type Entries<K, V> = { getEntries: (at: At) => Promise<{ keyArgs: [K]; value: V }[]> }
 
 /** Kusama Asset Hub has the type of Polkadot's, as in `assetHubApi`. */
 const apiOf = (chain: ChainId) =>
   chain === "collectives" ? collectivesApi() : assetHubApi(CHAINS[chain].network)
 
 /** A preimage of a chain. Storage read: No runtime API or view function gives a preimage. */
-const readPreimage = (chain: ChainId, hash: string, len: number) =>
-  apiOf(chain).query.Preimage.PreimageFor.getValue([hash, len])
+const readPreimage = (chain: ChainId, hash: string, len: number, at: At) =>
+  apiOf(chain).query.Preimage.PreimageFor.getValue([hash, len], at)
 
 /**
  * Everything that a search reads from one chain. These are storage reads: No runtime API or view
  * function lists referenda, their descriptions, preimage statuses, scheduled calls, or deferred
- * dispatches. The lists are all asked for at once, so that they are of one block.
+ * dispatches. Every read is of the block `at`, so that a call that moves from a referendum to the
+ * scheduler between two blocks is in one of the lists.
  */
-async function chainState(chain: ChainId): Promise<ChainState> {
+async function chainState(chain: ChainId, at: At): Promise<ChainState> {
   const collectives = chain === "collectives"
   const { Preimage, Scheduler } = apiOf(chain).query
   // The old format of preimage statuses is deprecated, and a runtime may drop it. Reading an
@@ -497,17 +523,17 @@ async function chainState(chain: ChainId): Promise<ChainState> {
   ][]
 
   const [found, oldFound, agenda, deferred, ...bodies] = await Promise.all([
-    Preimage.RequestStatusFor.getEntries(),
-    hasOldFormat ? Preimage.StatusFor.getEntries() : [],
-    Scheduler.Agenda.getEntries(),
+    Preimage.RequestStatusFor.getEntries(at),
+    hasOldFormat ? Preimage.StatusFor.getEntries(at) : [],
+    Scheduler.Agenda.getEntries(at),
     // Only the Asset Hubs have the whitelist pallet.
     collectives
       ? []
-      : assetHubApi(CHAINS[chain].network).query.Whitelist.DeferredDispatch.getEntries(),
+      : assetHubApi(CHAINS[chain].network).query.Whitelist.DeferredDispatch.getEntries(at),
     ...pallets.map(async ([body, pallet]) => {
       const [infos, metadata] = await Promise.all([
-        pallet.ReferendumInfoFor.getEntries(),
-        pallet.MetadataOf.getEntries(),
+        pallet.ReferendumInfoFor.getEntries(at),
+        pallet.MetadataOf.getEntries(at),
       ])
       return {
         body,
@@ -527,13 +553,13 @@ async function chainState(chain: ChainId): Promise<ChainState> {
   const byHash = async (hash: string | null) => {
     const len = hash === null ? undefined : lengths.get(hash)
     return hash !== null && len !== undefined
-      ? ((await readPreimage(chain, hash, len)) ?? null)
+      ? ((await readPreimage(chain, hash, len, at)) ?? null)
       : null
   }
   const bytesOf = (call: Bounded) =>
     call.type === "Legacy"
       ? byHash(proposalHash(call))
-      : proposalBytes(call, ([hash, len]) => readPreimage(chain, hash, len))
+      : proposalBytes(call, ([hash, len]) => readPreimage(chain, hash, len, at))
   const held = async (
     body: Holder,
     index: number,
@@ -580,11 +606,15 @@ async function chainState(chain: ChainId): Promise<ChainState> {
 }
 
 /** A preimage decoded as a call of its chain. Null if it cannot be read or is too long. */
-async function preimageCall(chain: ChainId, preimage: OwnedPreimage): Promise<CallNode | null> {
+async function preimageCall(
+  chain: ChainId,
+  preimage: OwnedPreimage,
+  at: At,
+): Promise<CallNode | null> {
   const { hash, len } = preimage
   if (len === null || len > DECODE_MAX) return null
   const read = async () => {
-    const bytes = await readPreimage(chain, hash, len)
+    const bytes = await readPreimage(chain, hash, len, at)
     return bytes ? decodeCall({ id: chain }, bytes) : null
   }
   return (await orNothing(read(), DECODE_MS)) ?? null
@@ -597,14 +627,30 @@ async function preimageCall(chain: ChainId, preimage: OwnedPreimage): Promise<Ca
  * on the other, or on Kusama Asset Hub, so nothing can be offered without both. A chain of
  * another network that cannot be read is left out and named in `unread`: Its referenda have no
  * say over Polkadot, so what is on Polkadot's chains can be told without it.
+ *
+ * Each chain is read at one block, the last that was finalized when the search began. A preimage
+ * that a call names is read whatever its length, and the search fails if that read does.
  */
 export async function loadDeposits(addresses: string[]): Promise<Found> {
   const release = holdClients()
   try {
+    // Before the reads, so that what is found is never taken for newer than it is.
+    const loadedAt = Date.now()
+    const blocks = new Map<ChainId, At>()
+    const stateOf = async (chain: ChainId) => {
+      const at = { at: (await getClient(chain).getFinalizedBlock()).hash }
+      blocks.set(chain, at)
+      return chainState(chain, at)
+    }
+    const blockOf = (chain: ChainId) => {
+      const at = blocks.get(chain)
+      if (!at) throw new Error(`${chainLabel({ id: chain })} was not read`)
+      return at
+    }
     const reads = await Promise.allSettled(
       DEPOSIT_CHAINS.map((chain) =>
         orReject(
-          chainState(chain),
+          stateOf(chain),
           CHAINS[chain].network === "polkadot" ? SEARCH_MS : OTHER_MS,
           `${chainLabel({ id: chain })} did not answer in time`,
         ),
@@ -617,25 +663,28 @@ export async function loadDeposits(addresses: string[]): Promise<Found> {
       else if (CHAINS[DEPOSIT_CHAINS[i]].network === "polkadot") throw read.reason
       else unread.push(DEPOSIT_CHAINS[i])
     })
-    const loadedAt = Date.now()
     const pending = await withNamed(
       states.flatMap((state) => state.pending),
       states.flatMap((state) => state.noted),
-      // A preimage that is too long to be a call that names others is not read.
       ({ chain, hash, len }) =>
-        len > DECODE_MAX
-          ? Promise.resolve(undefined)
-          : orNothing(readPreimage(chain, hash, len), DECODE_MS),
+        orReject(
+          readPreimage(chain, hash, len, blockOf(chain)),
+          DECODE_MS,
+          `A preimage on ${chainLabel({ id: chain })} was not read in time`,
+        ),
     )
     const accounts = await Promise.all(
       depositsOf(addresses, states, pending).map(async (found) => ({
         ...found,
         preimages: await Promise.all(
-          found.preimages.map(async (p) => ({ ...p, call: await preimageCall(found.chain, p) })),
+          found.preimages.map(async (p) => ({
+            ...p,
+            call: await preimageCall(found.chain, p, blockOf(found.chain)),
+          })),
         ),
       })),
     )
-    return { accounts, loadedAt, unread }
+    return { accounts, loadedAt, unread, unknown: unknownIn(pending) }
   } finally {
     release()
   }
@@ -743,6 +792,35 @@ export const isFresh = (loadedAt: number, now: number) => now - loadedAt <= FRES
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /**
+ * The holders of the calls of which some content is unknown, each once.
+ *
+ * Calls in the scheduler are left out. A call whose preimage was missing at its block stays in
+ * the agenda for good and is not tried again (`service_agenda` in `pallet-scheduler`), so some
+ * would always be listed.
+ */
+export function unknownIn(pending: PendingCall[]): HolderRef[] {
+  const found = new Map<string, HolderRef>()
+  for (const { chain, body, index, bytes } of pending)
+    if (bytes === null && body !== "scheduler")
+      found.set(`${chain}:${body}:${index}`, { chain, body, index })
+  return [...found.values()]
+}
+
+/**
+ * What to say of calls whose content is partly unknown: that a preimage which they name may be
+ * offered without a warning. Null if there are none.
+ */
+export function unknownNote(unknown: HolderRef[]): string | null {
+  const holders = [...new Set(unknown.map(holderLabel))]
+  if (holders.length === 0) return null
+  const one = holders.length === 1
+  return (
+    `What ${formatList(holders)} would dispatch is not all on chain, so a preimage that ` +
+    `${one ? "it names" : "they name"} may not be marked.`
+  )
+}
+
+/**
  * Why taking back a preimage's deposit would do harm: a sentence for each way in which a call
  * that is yet to be made needs it. Empty if none does.
  */
@@ -770,7 +848,7 @@ export function warnings(uses: Use[]): string[] {
     ...(deferred.length > 0
       ? [
           `It waits on ${formatList(deferred)} to be dispatched once it is whitelisted. ` +
-            "Without it, that dispatch fails.",
+            "Without it, that dispatch may fail.",
         ]
       : []),
     ...(named.length > 0

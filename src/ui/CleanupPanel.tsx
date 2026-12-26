@@ -23,6 +23,7 @@ import {
   sameOwner,
   taken,
   tickedByDefault,
+  unknownNote,
   warnings,
 } from "../gov/deposits"
 import { describeCall } from "../gov/load"
@@ -40,7 +41,7 @@ import {
   shortHex,
 } from "./format"
 import { Prose } from "./Prose"
-import { choice, type Submittable, type TxState, watchTx } from "./tx"
+import { choice, type Submittable, type TxEvents, type TxState, watchTx } from "./tx"
 import { TxStatus } from "./TxStatus"
 
 const muted = "text-zinc-600 dark:text-zinc-400"
@@ -50,34 +51,80 @@ const IDLE: TxState = { step: "idle" }
 
 /**
  * The one transaction that the panel makes at a time. Every card submits through it, so that two
- * batches built from the same votes or deposits cannot be on their way together.
+ * batches built from the same votes or deposits are not on their way together.
  *
- * `submit` signs and follows a transaction for the card with `key`, and runs `onFinalized` once
- * it is finalized. Only the transaction submitted last reports: One that was rejected in a block
- * reports the same again at finality, which must not pass for the state of a retry.
+ * `submit` builds, signs, and follows a transaction for the card with `key`. The panel is busy
+ * from the request to sign until the transaction is finalized or was never sent. One that is
+ * rejected in a block keeps the panel busy until finality, since another block can still take it.
+ *
+ * `after` runs with true once the transaction is finalized. It runs with false if the transaction
+ * was sent and then lost sight of, for example when the connection breaks for too long. Such a
+ * transaction may still be included, so the page must read the chain again.
+ *
+ * Only the transaction submitted last reports.
  */
 function useOneTx() {
-  const [current, setCurrent] = useState<{ key: string; state: TxState } | null>(null)
+  const [current, setCurrent] = useState<{ key: string; state: TxState; open: boolean } | null>(
+    null,
+  )
+  const [finalizedAt, setFinalizedAt] = useState<number | null>(null)
   const latest = useRef(0)
-  const step = current?.state.step
-  const busy = step === "signing" || step === "broadcast" || step === "included"
+  const busy = current !== null && (current.state.step === "signing" || current.open)
 
-  const submit = (key: string, tx: Submittable, account: Account, onFinalized: () => void) => {
+  const submit = (
+    key: string,
+    build: () => Submittable,
+    account: Account,
+    after: (finalized: boolean) => void,
+  ) => {
     const run = ++latest.current
+    const mine = () => latest.current === run
+    // Whether the transaction is sent and its events have not ended.
+    let open = false
+    // Whether its events ended with an error after it was sent.
+    let lost = false
     const report = (state: TxState) => {
-      if (latest.current === run) setCurrent({ key, state })
+      if (!mine()) return
+      const shown: TxState =
+        lost && state.step === "failed"
+          ? {
+              step: "failed",
+              reason: `${state.reason}. The transaction was sent and may still be included.`,
+            }
+          : state
+      setCurrent({ key, state: shown, open })
     }
+    setFinalizedAt(null)
     report({ step: "signing" })
     try {
-      watchTx(tx.createSubmitAndWatch(account.txCreator), report, () => {
-        if (latest.current === run) onFinalized()
+      const events = build().createSubmitAndWatch(account.txCreator)
+      const watched: TxEvents = {
+        subscribe: (observer) =>
+          events.subscribe({
+            next: (event) => {
+              if (event.type === "broadcasted") open = true
+              if (event.type === "finalized") open = false
+              observer.next(event)
+            },
+            error: (e) => {
+              lost = open
+              open = false
+              observer.error(e)
+              if (lost && mine()) after(false)
+            },
+          }),
+      }
+      watchTx(watched, report, () => {
+        if (!mine()) return
+        setFinalizedAt(Date.now())
+        after(true)
       })
     } catch (e) {
       report({ step: "failed", reason: errorMessage(e) })
     }
   }
   const stateOf = (key: string) => (current?.key === key ? current.state : IDLE)
-  return { busy, submit, stateOf }
+  return { busy, finalizedAt, submit, stateOf }
 }
 
 /** One account's stale votes and lock, with the button that clears them. */
@@ -246,17 +293,19 @@ function AccountRefunds(props: {
   votes: Cleanup | null
   /** The state of this card's transaction. Idle if it has none. */
   state: TxState
+  /** Whether the batch is to clear the votes too. Kept from one search to the next. */
+  withVotes: boolean
+  onWithVotes: (withVotes: boolean) => void
   /** Whether nothing may be changed or taken: A transaction is on its way, or the result is old. */
   frozen: boolean
-  /** Sign and submit the batch. `votes` is the vote cleanup that it holds, if any. */
-  onSubmit: (tx: ReturnType<typeof depositsTx>, votes: Cleanup | null) => void
+  /** Sign and submit the batch that `build` gives. `votes` is the vote cleanup in it, if any. */
+  onSubmit: (build: () => Submittable, votes: Cleanup | null) => void
 }) {
-  const { found, account, votes, frozen } = props
+  const { found, account, votes, frozen, withVotes } = props
   const lines = listed(found)
   const [ticked, setTicked] = useState(
     () => new Set(lines.filter(tickedByDefault).map((line) => line.key)),
   )
-  const [withVotes, setWithVotes] = useState(true)
   const network = CHAINS[found.chain].network
   const batch = taken(lines, ticked)
   const total = batch.reduce((sum, line) => sum + line.amount, 0n)
@@ -305,7 +354,7 @@ function AccountRefunds(props: {
               className="mt-1"
               disabled={frozen}
               checked={withVotes}
-              onChange={() => setWithVotes(!withVotes)}
+              onChange={() => props.onWithVotes(!withVotes)}
             />
             <label htmlFor={id("votes")}>
               Also clear the finished votes and lower the voting lock, as the button above does
@@ -328,16 +377,11 @@ function AccountRefunds(props: {
           type="button"
           disabled={frozen || batch.length === 0}
           className={choice(true)}
-          onClick={() =>
-            props.onSubmit(
-              depositsTx(
-                found.chain,
-                batch.map((line) => line.item),
-                clearing ? votes : null,
-              ),
-              clearing ? votes : null,
-            )
-          }
+          onClick={() => {
+            const items = batch.map((line) => line.item)
+            const cleared = clearing ? votes : null
+            props.onSubmit(() => depositsTx(found.chain, items, cleared), cleared)
+          }}
         >
           {batch.length === 0
             ? "Nothing ticked"
@@ -359,9 +403,7 @@ function Deposits(props: {
   busy: boolean
   /** The state of the transaction of the card with a key. */
   stateOf: (key: string) => TxState
-  /** When a batch of deposits was last finalized, if one was. */
-  takenAt: number | null
-  onSubmit: (key: string, tx: Submittable, account: Account, votes: Cleanup | null) => void
+  onSubmit: (key: string, build: () => Submittable, account: Account, votes: Cleanup | null) => void
 }) {
   const { search, look } = props
   const wallet = useWallet()
@@ -377,6 +419,8 @@ function Deposits(props: {
     return () => clearTimeout(timer)
   }, [loadedAt])
   const old = loadedAt !== null && expired === loadedAt
+  // The accounts and chains whose batch is not to clear the votes.
+  const [withoutVotes, setWithoutVotes] = useState<ReadonlySet<string>>(new Set())
 
   const found =
     search.status === "found"
@@ -386,6 +430,7 @@ function Deposits(props: {
         })
       : []
   const unread = search.status === "found" ? search.found.unread.map(chainName) : []
+  const unknown = search.status === "found" ? unknownNote(search.found.unknown) : null
 
   return (
     <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
@@ -407,11 +452,6 @@ function Deposits(props: {
           {search.status === "found" ? "Look again" : "Look for deposits and preimages"}
         </button>
       </div>
-      {props.takenAt !== null && (
-        <p role="status" className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-          The last transaction was finalized at {formatTime(props.takenAt)}.
-        </p>
-      )}
       {search.status === "looking" && (
         <p role="status" className={`mt-2 text-sm ${muted}`}>
           Reading every referendum and preimage…
@@ -433,6 +473,9 @@ function Deposits(props: {
             {unread.length > 0 &&
               ` ${formatList(unread)} could not be read, so what is there is not shown.`}
           </p>
+          {unknown !== null && found.length > 0 && (
+            <p className="mt-2 text-sm text-amber-800 dark:text-amber-300">{unknown}</p>
+          )}
           {old && found.length > 0 && (
             <p
               role="status"
@@ -443,7 +486,8 @@ function Deposits(props: {
           )}
           <ul className="mt-3 space-y-3">
             {found.map(({ deposits, account }) => {
-              const key = `${deposits.chain}-${deposits.address}-${search.found.loadedAt}`
+              const owner = `${deposits.chain}-${deposits.address}`
+              const key = `${owner}-${search.found.loadedAt}`
               return (
                 <AccountRefunds
                   key={key}
@@ -452,15 +496,24 @@ function Deposits(props: {
                   votes={
                     props.cleanups.find((c) => needsCleanup(c) && sameOwner(deposits, c)) ?? null
                   }
+                  withVotes={!withoutVotes.has(owner)}
+                  onWithVotes={(withVotes) =>
+                    setWithoutVotes((current) => {
+                      const next = new Set(current)
+                      if (withVotes) next.delete(owner)
+                      else next.add(owner)
+                      return next
+                    })
+                  }
                   state={props.stateOf(key)}
                   frozen={props.busy || old}
-                  onSubmit={(tx, votes) => {
+                  onSubmit={(build, votes) => {
                     // A timer in a tab that was in the background can be late. A wallet that is
                     // left open on the request can still sign it later: That is bounded only
                     // by how long the wallet makes the transaction valid for.
                     if (!isFresh(search.found.loadedAt, Date.now()))
                       return setExpired(search.found.loadedAt)
-                    props.onSubmit(key, tx, account, votes)
+                    props.onSubmit(key, build, account, votes)
                   }}
                 />
               )
@@ -484,7 +537,6 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
   const tx = useOneTx()
   // When the votes of an account were last cleared by a finalized transaction, by `ownerKey`.
   const [cleared, setCleared] = useState<ReadonlyMap<string, number>>(new Map())
-  const [takenAt, setTakenAt] = useState<number | null>(null)
   if (wallet.accounts.length === 0) return null
 
   // A cleanup that was read before its votes were cleared would offer to clear them again.
@@ -511,6 +563,11 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
       <h2 id="cleanup-heading" className="text-lg font-semibold">
         Account cleanup
       </h2>
+      {tx.finalizedAt !== null && (
+        <p role="status" className="mt-1 text-sm text-emerald-700 dark:text-emerald-400">
+          The last transaction was finalized at {formatTime(tx.finalizedAt)}.
+        </p>
+      )}
       <h3 className="mt-2 text-sm font-semibold">Finished votes and locks</h3>
       {pending.length === 0 ? (
         <p className={`mt-1 text-sm ${muted}`}>
@@ -530,18 +587,25 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
           <ul className="mt-3 space-y-3">
             {pending.map(({ cleanup, account }) => {
               const key = `votes-${ownerKey(cleanup)}`
+              // A card that is shown after its transaction was finalized is of votes read since.
+              const state = tx.stateOf(key)
               return (
                 <AccountCleanup
                   key={key}
                   cleanup={cleanup}
                   account={account}
-                  state={tx.stateOf(key)}
+                  state={state.step === "finalized" ? IDLE : state}
                   frozen={tx.busy}
                   onSubmit={() =>
-                    tx.submit(key, cleanupTx(cleanup), account, () => {
-                      votesCleared(cleanup)
-                      props.onCleaned()
-                    })
+                    tx.submit(
+                      key,
+                      () => cleanupTx(cleanup),
+                      account,
+                      (finalized) => {
+                        if (finalized) votesCleared(cleanup)
+                        props.onCleaned()
+                      },
+                    )
                   }
                 />
               )
@@ -555,12 +619,11 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
         cleanups={cleanups}
         busy={tx.busy}
         stateOf={tx.stateOf}
-        takenAt={takenAt}
-        onSubmit={(key, built, account, votes) =>
+        onSubmit={(key, build, account, votes) =>
           // The chains show a transaction's effect once it is finalized, so they are read again.
-          tx.submit(key, built, account, () => {
-            if (votes) votesCleared(votes)
-            setTakenAt(Date.now())
+          // They are also read again if it was lost sight of, since it may have been included.
+          tx.submit(key, build, account, (finalized) => {
+            if (finalized && votes) votesCleared(votes)
             look()
             props.onCleaned()
           })

@@ -37,20 +37,37 @@ interface FakeChain {
 const fake = vi.hoisted(() => ({
   chains: {} as Record<string, FakeChain>,
   preimageReads: [] as string[],
+  /** Hashes of the preimages whose read fails. */
+  preimageFails: new Set<string>(),
+  /** Hashes of the preimages whose read never answers. */
+  preimageHangs: new Set<string>(),
+  /** The chain and block of every read, as "chain@block". */
+  reads: [] as string[],
   held: 0,
   released: 0,
 }))
 
+// The block that each stand-in chain reports as finalized.
+const blockOf = (chain: string) => `0xblock-of-${chain}`
+
 vi.mock("../src/chains", async (original) => {
+  const stateOf = async (chain: string) => {
+    if (fake.chains[chain].hangs) await new Promise(() => {})
+    if (fake.chains[chain].fails) throw new Error("No connection")
+    return fake.chains[chain]
+  }
   const api = (chain: string) => {
-    const state = async () => {
-      if (fake.chains[chain].hangs) await new Promise(() => {})
-      if (fake.chains[chain].fails) throw new Error("No connection")
-      return fake.chains[chain]
+    // The state of the chain for a read, which is noted with the block that it asks for.
+    const state = async (options?: { at?: string }) => {
+      fake.reads.push(`${chain}@${options?.at}`)
+      return stateOf(chain)
     }
+    type At = { at?: string }
     const pallet = (name: string) => ({
-      ReferendumInfoFor: { getEntries: async () => (await state()).referenda[name] ?? [] },
-      MetadataOf: { getEntries: async () => (await state()).metadata[name] ?? [] },
+      ReferendumInfoFor: {
+        getEntries: async (at?: At) => (await state(at)).referenda[name] ?? [],
+      },
+      MetadataOf: { getEntries: async (at?: At) => (await state(at)).metadata[name] ?? [] },
     })
     return {
       getStaticApis: async () => ({
@@ -61,25 +78,35 @@ vi.mock("../src/chains", async (original) => {
         },
       }),
       query: {
-        Whitelist: { DeferredDispatch: { getEntries: async () => (await state()).deferred } },
+        // Collectives has no whitelist pallet.
+        ...(chain === "collectives"
+          ? {}
+          : {
+              Whitelist: {
+                DeferredDispatch: { getEntries: async (at?: At) => (await state(at)).deferred },
+              },
+            }),
         Referenda: pallet("Referenda"),
         FellowshipReferenda: pallet("FellowshipReferenda"),
         AmbassadorReferenda: pallet("AmbassadorReferenda"),
-        Scheduler: { Agenda: { getEntries: async () => (await state()).agenda } },
+        Scheduler: { Agenda: { getEntries: async (at?: At) => (await state(at)).agenda } },
         Preimage: {
-          RequestStatusFor: { getEntries: async () => (await state()).statuses },
+          RequestStatusFor: { getEntries: async (at?: At) => (await state(at)).statuses },
           StatusFor: {
-            getEntries: async () => {
-              const found = await state()
+            getEntries: async (at?: At) => {
+              const found = await state(at)
               if (found.noOldFormat) throw new Error("No such storage item")
               if (found.oldFormatFails) throw new Error("Request failed")
               return found.oldStatuses
             },
           },
           PreimageFor: {
-            getValue: async ([hash, len]: [string, number]) => {
+            getValue: async ([hash, len]: [string, number], at?: At) => {
               fake.preimageReads.push(`${chain}:${hash}:${len}`)
-              return (await state()).preimages.get(hash)
+              const found = await state(at)
+              if (fake.preimageFails.has(hash)) throw new Error("Request failed")
+              if (fake.preimageHangs.has(hash)) await new Promise(() => {})
+              return found.preimages.get(hash)
             },
           },
         },
@@ -95,6 +122,13 @@ vi.mock("../src/chains", async (original) => {
     },
     assetHubApi: (network: string) => api(network === "kusama" ? "kusamaAssetHub" : "assetHub"),
     collectivesApi: () => api("collectives"),
+    // Without this, the search would ask a live chain for its finalized block.
+    getClient: (chain: string) => ({
+      getFinalizedBlock: async () => {
+        await stateOf(chain)
+        return { hash: blockOf(chain) }
+      },
+    }),
   }
 })
 
@@ -121,6 +155,9 @@ const ongoing = (index: number, proposal: unknown): Entry<number, unknown> => ({
 beforeEach(() => {
   fake.chains = { assetHub: empty(), collectives: empty(), kusamaAssetHub: empty() }
   fake.preimageReads = []
+  fake.preimageFails = new Set()
+  fake.preimageHangs = new Set()
+  fake.reads = []
   fake.held = 0
   fake.released = 0
 })
@@ -272,23 +309,149 @@ describe("loadDeposits", () => {
     ])
   })
 
-  it("marks the call of an open referendum even if its preimage cannot be read", async () => {
+  it("marks a preimage that a deferred dispatch names through its call", async () => {
+    // The dispatch of preimage C is deferred, and C names preimage A.
+    fake.chains.assetHub.statuses = [unrequested(HASH_A, ALICE), unrequested(HASH_C, BOB, 34)]
+    fake.chains.assetHub.preimages.set(HASH_C, new Uint8Array([7, ...fromHex(HASH_A), 8]))
+    fake.chains.assetHub.deferred = [{ keyArgs: [HASH_C], value: 7_000 }]
+    const [hub] = (await loadDeposits([ALICE])).accounts
+    expect(hub.preimages[0].uses).toEqual([
+      { chain: "assetHub", body: "whitelist", index: 7_000, how: "named" },
+    ])
+  })
+
+  it("marks a preimage named by a scheduled call that is itself named by hash alone", async () => {
+    fake.chains.assetHub.statuses = [unrequested(HASH_A, ALICE), unrequested(HASH_C, BOB, 34)]
+    fake.chains.assetHub.preimages.set(HASH_C, new Uint8Array([7, ...fromHex(HASH_A), 8]))
+    fake.chains.assetHub.agenda = [
+      { keyArgs: [900], value: [undefined, { call: { type: "Legacy", value: { hash: HASH_C } } }] },
+    ]
+    const [hub] = (await loadDeposits([ALICE])).accounts
+    expect(hub.preimages[0].uses).toEqual([
+      { chain: "assetHub", body: "scheduler", index: 900, how: "named" },
+    ])
+  })
+
+  it("marks the call of an open referendum whose preimage is not on chain", async () => {
     fake.chains.kusamaAssetHub.statuses = [unrequested(HASH_A, ALICE)]
     fake.chains.kusamaAssetHub.referenda.Referenda = [
       ongoing(5, { type: "Lookup", value: { hash: HASH_A, len: 4 } }),
     ]
-    const [kusama] = (await loadDeposits([ALICE])).accounts
+    const found = await loadDeposits([ALICE])
+    const [kusama] = found.accounts
     expect(kusama.preimages[0].uses).toEqual([
       { chain: "kusamaAssetHub", body: "open", index: 5, how: "proposal" },
     ])
     expect(kusama.preimages[0].call).toBeNull()
+    // What the referendum would dispatch is unknown, so what it names is too.
+    expect(found.unknown).toEqual([{ chain: "kusamaAssetHub", body: "open", index: 5 }])
   })
 
-  it("does not read a preimage that is too long to show", async () => {
+  it("says of no call that its content is unknown when all of it is read", async () => {
+    fake.chains.assetHub.statuses = [unrequested(HASH_C, BOB)]
+    fake.chains.assetHub.preimages.set(HASH_C, fromHex(REMARK))
+    fake.chains.assetHub.referenda.Referenda = [
+      ongoing(11, { type: "Lookup", value: { hash: HASH_C, len: 4 } }),
+      ongoing(12, { type: "Inline", value: new Uint8Array([1, ...fromHex(HASH_C)]) }),
+    ]
+    expect((await loadDeposits([ALICE])).unknown).toEqual([])
+  })
+
+  it("fails if the call of an open referendum is on chain and cannot be read", async () => {
+    fake.chains.assetHub.statuses = [unrequested(HASH_A, ALICE), unrequested(HASH_C, BOB)]
+    fake.chains.assetHub.referenda.Referenda = [
+      ongoing(11, { type: "Lookup", value: { hash: HASH_C, len: 4 } }),
+    ]
+    fake.preimageFails.add(HASH_C)
+    await expect(loadDeposits([ALICE])).rejects.toThrow("Request failed")
+    expect(fake.released).toBe(1)
+  })
+
+  it("fails if a preimage that a call names cannot be read", async () => {
+    // Preimage C may name the account's preimage A. Unread, it must not pass for naming nothing.
+    fake.chains.assetHub.statuses = [unrequested(HASH_A, ALICE), unrequested(HASH_C, BOB, 34)]
+    fake.chains.collectives.referenda.FellowshipReferenda = [
+      ongoing(3, { type: "Inline", value: new Uint8Array([1, ...fromHex(HASH_C)]) }),
+    ]
+    fake.preimageFails.add(HASH_C)
+    await expect(loadDeposits([ALICE])).rejects.toThrow("Request failed")
+    expect(fake.released).toBe(1)
+  })
+
+  it("fails if a preimage that a call names is not read in time", async () => {
+    vi.useFakeTimers()
+    try {
+      fake.chains.assetHub.statuses = [unrequested(HASH_C, BOB, 34)]
+      fake.chains.collectives.referenda.FellowshipReferenda = [
+        ongoing(3, { type: "Inline", value: new Uint8Array([1, ...fromHex(HASH_C)]) }),
+      ]
+      fake.preimageHangs.add(HASH_C)
+      const search = loadDeposits([ALICE])
+      const outcome = expect(search).rejects.toThrow("A preimage on Asset Hub was not read in time")
+      await vi.advanceTimersByTimeAsync(20_000)
+      await outcome
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("reads a preimage that a call names however long it is", async () => {
+    fake.chains.assetHub.statuses = [
+      unrequested(HASH_A, ALICE),
+      unrequested(HASH_C, BOB, 2_000_000),
+    ]
+    fake.chains.assetHub.preimages.set(HASH_C, new Uint8Array([7, ...fromHex(HASH_A), 8]))
+    fake.chains.assetHub.referenda.Referenda = [
+      ongoing(11, { type: "Inline", value: new Uint8Array([1, ...fromHex(HASH_C)]) }),
+    ]
+    const [hub] = (await loadDeposits([ALICE])).accounts
+    expect(fake.preimageReads).toContain(`assetHub:${HASH_C}:2000000`)
+    expect(hub.preimages[0].uses).toEqual([
+      { chain: "assetHub", body: "open", index: 11, how: "named" },
+    ])
+  })
+
+  it("does not read an account's own preimage that is too long to show", async () => {
     fake.chains.assetHub.statuses = [unrequested(HASH_A, ALICE, 2_000_000)]
     const [hub] = (await loadDeposits([ALICE])).accounts
     expect(hub.preimages[0].call).toBeNull()
     expect(fake.preimageReads).toEqual([])
+  })
+
+  it("reads everything of a chain at the block that was finalized when it began", async () => {
+    for (const chain of ["assetHub", "collectives", "kusamaAssetHub"]) {
+      fake.chains[chain].statuses = [unrequested(HASH_A, ALICE), unrequested(HASH_C, BOB, 34)]
+      fake.chains[chain].preimages.set(HASH_A, fromHex(REMARK))
+      fake.chains[chain].preimages.set(HASH_C, new Uint8Array([7, ...fromHex(HASH_B), 8]))
+    }
+    // A call by lookup, and one that names a preimage, so that preimages are read too.
+    fake.chains.assetHub.referenda.Referenda = [
+      ongoing(11, { type: "Lookup", value: { hash: HASH_C, len: 34 } }),
+    ]
+    fake.chains.collectives.referenda.FellowshipReferenda = [
+      ongoing(3, { type: "Inline", value: new Uint8Array([1, ...fromHex(HASH_C)]) }),
+    ]
+    await loadDeposits([ALICE])
+    expect(fake.preimageReads.length).toBeGreaterThan(3)
+    expect([...new Set(fake.reads)].sort()).toEqual([
+      `assetHub@${blockOf("assetHub")}`,
+      `collectives@${blockOf("collectives")}`,
+      `kusamaAssetHub@${blockOf("kusamaAssetHub")}`,
+    ])
+  })
+
+  it("dates what it found from before the reads", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000_000)
+      fake.chains.assetHub.statuses = [unrequested(HASH_A, ALICE)]
+      fake.chains.kusamaAssetHub.hangs = true
+      const search = loadDeposits([ALICE])
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect((await search).loadedAt).toBe(1_000_000)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("fails as a whole if a chain of Polkadot cannot be read, and frees connections", async () => {

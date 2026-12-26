@@ -32,6 +32,8 @@ import {
   taken,
   tickedByDefault,
   type Use,
+  unknownIn,
+  unknownNote,
   usesOf,
   warnings,
   withNamed,
@@ -482,15 +484,58 @@ describe("withNamed", () => {
     expect(deep.reads).toEqual(chain.slice(0, 3).map((hash) => `assetHub:${hash}`))
   })
 
-  it("keeps a named preimage that cannot be read as content that is unknown", async () => {
-    const all = await withNamed(
-      [openCall({ index: 5, bytes: around(HASH_A) })],
-      [noted("assetHub", HASH_A)],
-      async () => {
-        throw new Error("No connection")
-      },
-    )
+  it("keeps a named preimage that is not on chain as content that is unknown", async () => {
+    const pending = [openCall({ index: 5, bytes: around(HASH_A) })]
+    const all = await withNamed(pending, [noted("assetHub", HASH_A)], async () => undefined)
     expect(all.map((c) => c.bytes)).toEqual([around(HASH_A), null])
+    expect(unknownIn(all)).toEqual([{ chain: "assetHub", body: "open", index: 5 }])
+  })
+
+  it("fails if a named preimage cannot be read, since it may name others", async () => {
+    const pending = [openCall({ index: 5, bytes: around(HASH_A) })]
+    const failing = withNamed(pending, [noted("assetHub", HASH_A)], async () => {
+      throw new Error("No connection")
+    })
+    await expect(failing).rejects.toThrow("No connection")
+  })
+})
+
+describe("unknownIn and unknownNote", () => {
+  it("names each holder of a call with unknown content once", () => {
+    const pending = [
+      openCall({ index: 5 }),
+      openCall({ index: 5, bytes: null }),
+      openCall({ index: 6, bytes: around(HASH_A) }),
+      openCall({ chain: "collectives", body: "fellowship", index: 5 }),
+      // A call that the scheduler dropped stays in the agenda, and is not listed.
+      openCall({ body: "scheduler", index: 900 }),
+    ]
+    expect(unknownIn(pending)).toEqual([
+      { chain: "assetHub", body: "open", index: 5 },
+      { chain: "collectives", body: "fellowship", index: 5 },
+    ])
+  })
+
+  it("says nothing if the content of every call is known", () => {
+    expect(unknownIn([openCall({ index: 6, bytes: around(HASH_A) })])).toEqual([])
+    expect(unknownNote([])).toBeNull()
+  })
+
+  it("says that a preimage which such a call names may not be marked", () => {
+    expect(unknownNote([{ chain: "assetHub", body: "open", index: 5 }])).toBe(
+      "What Polkadot referendum #5 would dispatch is not all on chain, so a preimage that it " +
+        "names may not be marked.",
+    )
+    expect(
+      unknownNote([
+        { chain: "assetHub", body: "whitelist", index: 900 },
+        { chain: "assetHub", body: "whitelist", index: 901 },
+        { chain: "kusamaAssetHub", body: "open", index: 7 },
+      ]),
+    ).toBe(
+      "What a dispatch deferred on Asset Hub and Kusama referendum #7 would dispatch is not all " +
+        "on chain, so a preimage that they name may not be marked.",
+    )
   })
 })
 
@@ -540,7 +585,7 @@ describe("warnings", () => {
   it("says that a deferred dispatch waits for the preimage", () => {
     expect(warnings([use("whitelist", 7_000, "deferred")])).toEqual([
       "It waits on Asset Hub to be dispatched once it is whitelisted. Without it, that " +
-        "dispatch fails.",
+        "dispatch may fail.",
     ])
   })
 })
