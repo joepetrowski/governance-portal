@@ -30,6 +30,11 @@ export async function decodeCallData(chain: ChainId, bytes: Uint8Array): Promise
   return builder(chain).call.dec(bytes) as Decoded
 }
 
+/** A call encoded against the bundled metadata of `chain`, as `decodeCallData` reads it. */
+export function encodeCallData(chain: ChainId, call: Decoded): Uint8Array {
+  return builder(chain).call.enc(call) as Uint8Array
+}
+
 /** Offline version of `isRuntimeCall`. */
 export async function isRuntimeCall(
   chain: ChainId,

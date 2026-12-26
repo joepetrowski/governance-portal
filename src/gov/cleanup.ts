@@ -7,6 +7,7 @@
 import { ConvictionVotingVoteAccountVote, MultiAddress } from "@polkadot-api/descriptors"
 import { assetHubApi, type Network } from "../chains"
 import { trackName } from "./load"
+import { accountKey } from "./proxy"
 import { AYE_BIT, describeOpenVote } from "./votes"
 
 /** Vote removals per transaction, which keeps the batch well inside a block. */
@@ -53,6 +54,11 @@ export interface Cleanup {
   now: number
   /** Wall-clock time at which this was read, in milliseconds. */
   loadedAt: number
+  /**
+   * Wall-clock time at which the read began, in milliseconds. A cleanup whose read began before a
+   * transaction was finalized may not show what the transaction did.
+   */
+  startedAt: number
 }
 
 const voteBalance = (vote: ConvictionVotingVoteAccountVote): bigint => {
@@ -67,6 +73,18 @@ const voteBalance = (vote: ConvictionVotingVoteAccountVote): bigint => {
 }
 
 const max = (values: bigint[]) => values.reduce((a, b) => (b > a ? b : a), 0n)
+
+/** The account and network of a cleanup, as one key. */
+export const ownerKey = (cleanup: Pick<Cleanup, "network" | "address">) =>
+  `${cleanup.network}:${accountKey(cleanup.address) ?? cleanup.address}`
+
+/**
+ * Whether a cleanup still holds after transactions that cleared votes. `cleared` gives, by
+ * `ownerKey`, when the last such transaction of an account was finalized. A cleanup whose read
+ * began before then would offer to remove votes that are gone, in a batch that would fail.
+ */
+export const stillHolds = (cleanup: Cleanup, cleared: ReadonlyMap<string, number>) =>
+  cleanup.startedAt >= (cleared.get(ownerKey(cleanup)) ?? 0)
 
 /** Whether the account has stale votes to remove or a voting lock that can be lowered. */
 export const needsCleanup = (cleanup: Cleanup) => cleanup.stale.length + cleanup.tracks.length > 0
@@ -90,6 +108,8 @@ export interface VotingState {
   now: number
   /** Wall-clock time at which the state was read, in milliseconds. */
   loadedAt: number
+  /** Wall-clock time at which the read began, in milliseconds. */
+  startedAt: number
 }
 
 /**
@@ -98,6 +118,7 @@ export interface VotingState {
  */
 export async function loadCleanup(address: string, network: Network): Promise<Cleanup> {
   const api = assetHubApi(network)
+  const startedAt = Date.now()
   const [entries, classLocks, now, period, trackList] = await Promise.all([
     api.query.ConvictionVoting.VotingFor.getEntries(address),
     api.query.ConvictionVoting.ClassLocksFor.getValue(address),
@@ -117,6 +138,7 @@ export async function loadCleanup(address: string, network: Network): Promise<Cl
     trackNames: new Map(trackList.map(([id, info]) => [id, trackName(info.name)])),
     now,
     loadedAt: Date.now(),
+    startedAt,
   })
 }
 
@@ -209,14 +231,15 @@ export function cleanupFrom(address: string, network: Network, state: VotingStat
     nextUnlock: expiries.length > 0 ? Math.min(...expiries) : null,
     now,
     loadedAt: state.loadedAt,
+    startedAt: state.startedAt,
   }
 }
 
 /**
- * One batch that removes up to `MAX_REMOVALS` stale votes and then unlocks every affected track.
- * Removing a vote that is still locked loses nothing: The lock stays until it expires.
+ * The calls that remove up to `MAX_REMOVALS` stale votes and then unlock every affected track, on
+ * the Asset Hub of the cleanup's network.
  */
-export function cleanupTx(cleanup: Cleanup) {
+export function cleanupCalls(cleanup: Cleanup) {
   const api = assetHubApi(cleanup.network)
   const removals = cleanup.stale.slice(0, MAX_REMOVALS)
   // Tracks with removals in this batch, and tracks whose lock is already too high.
@@ -224,17 +247,22 @@ export function cleanupTx(cleanup: Cleanup) {
     ...removals.map((v) => v.trackId),
     ...cleanup.tracks.filter((t) => !cleanup.stale.some((v) => v.trackId === t)),
   ])
-  return api.tx.Utility.batch_all({
-    calls: [
-      ...removals.map(
-        (v) =>
-          api.tx.ConvictionVoting.remove_vote({ class: v.trackId, index: v.index }).decodedCall,
-      ),
-      ...[...tracks].map(
-        (t) =>
-          api.tx.ConvictionVoting.unlock({ class: t, target: MultiAddress.Id(cleanup.address) })
-            .decodedCall,
-      ),
-    ],
-  })
+  return [
+    ...removals.map(
+      (v) => api.tx.ConvictionVoting.remove_vote({ class: v.trackId, index: v.index }).decodedCall,
+    ),
+    ...[...tracks].map(
+      (t) =>
+        api.tx.ConvictionVoting.unlock({ class: t, target: MultiAddress.Id(cleanup.address) })
+          .decodedCall,
+    ),
+  ]
+}
+
+/**
+ * One batch of `cleanupCalls`. Removing a vote that is still locked loses nothing: The lock stays
+ * until it expires.
+ */
+export function cleanupTx(cleanup: Cleanup) {
+  return assetHubApi(cleanup.network).tx.Utility.batch_all({ calls: cleanupCalls(cleanup) })
 }

@@ -86,12 +86,13 @@ API or view function that gives the same information. Read storage directly only
 none, and say so in a comment. This applies to the scripts and tests as well as the site.
 
 As of December 2026 almost nothing that the portal reads has such an interface. These are all
-storage reads: referenda, votes, preimages, the whitelist, the Fellowship and its members'
-deadlines, evidence, and salaries, the salary asset that Collectives names, balances, pending
-upgrades, identities, and proxies. There are two exceptions. Whether a kind of proxy permits a
-call is asked of the view function `Proxy.check_permissions`, and the metadata of the salary asset
-is asked of `Assets.get_metadata` or `ForeignAssets.get_metadata` on Asset Hub. Check again when
-the bundled metadata in `.papi/` is refreshed.
+storage reads: referenda and their descriptions, votes, preimages, the scheduler's agenda, the
+whitelist and the dispatches that wait on it, the Fellowship and its members' deadlines, evidence,
+and salaries, the salary asset that Collectives names, balances, pending upgrades, the hash of a
+block's runtime code, identities, and proxies. There are two exceptions. Whether a kind of proxy
+permits a call is asked of the view function `Proxy.check_permissions`, and the metadata of the
+salary asset is asked of `Assets.get_metadata` or `ForeignAssets.get_metadata` on Asset Hub. Check
+again when the bundled metadata in `.papi/` is refreshed.
 
 ## Writing
 
