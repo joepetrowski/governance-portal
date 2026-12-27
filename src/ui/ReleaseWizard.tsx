@@ -32,6 +32,7 @@ import { Short } from "./Short"
 import { loadOpengov } from "./opengov"
 import { flowActive, flowSubmitted, useFlow } from "./flows"
 import { FlowStatus } from "./FlowStatus"
+import { Fold } from "./Fold"
 import { OpenReferendum } from "./OpenReferendum"
 import { choice, type Submittable } from "./tx"
 import {
@@ -690,7 +691,8 @@ function LocalRuntimes(props: {
 
 /**
  * From a Fellowship runtimes release, or from local runtimes, to the referenda that enact it, for
- * each network. A link made by the wizard reopens it on the same upgrade.
+ * each network. A link made by the wizard reopens it on the same upgrade. Without such a link the
+ * wizard is folded to a line, so that the referenda are near the top of the page.
  */
 export function ReleaseWizard(props: {
   snapshot: Snapshot
@@ -744,9 +746,12 @@ export function ReleaseWizard(props: {
   const changed = loaded?.text !== undefined && loaded.text !== text
 
   return (
-    <section className="mb-6 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-      <h2 className="text-lg font-semibold">Propose a runtime upgrade</h2>
-      <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+    <Fold
+      title="Propose a runtime upgrade"
+      open={shared !== null}
+      className="mb-4 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+    >
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
         Give a release of the Fellowship runtimes, and the referenda to enact it on Polkadot and on
         Kusama are built for you. Runtimes that are in no release, such as a fix that should not be
         public yet, can be given as local files or hashes.
@@ -863,6 +868,6 @@ export function ReleaseWizard(props: {
           </div>
         </SentContext.Provider>
       )}
-    </section>
+    </Fold>
   )
 }

@@ -65,8 +65,9 @@ approved upgrades, and the referenda. The other is about the accounts of the wal
 membership and account cleanup. It stays in view while the referenda scroll. A window narrower than
 1,280 pixels has one column, with the accounts above the network. There, the panels of the accounts
 are folded to a line each that says what needs attention, so that the referenda stay near the top.
-The membership panel is unfolded while it flags a demotion, unless the visitor folds it. A
-submission that is under way is listed under "Your submissions" while its panel is folded.
+The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The
+release wizard is folded at any width, unless a link opened it. A submission that is under way
+is listed under "Your submissions" while its panel is folded.
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
