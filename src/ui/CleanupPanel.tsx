@@ -30,8 +30,10 @@ import { describeCall } from "../gov/load"
 import { sameAccount } from "../gov/proxy"
 import { errorMessage } from "../util"
 import { type DepositSearch, useDeposits } from "../useDeposits"
+import { useWide } from "../useWide"
 import { type Account, useWallet } from "../wallet"
 import { CallTree } from "./CallTree"
+import { Fold } from "./Fold"
 import {
   formatBalance,
   formatDateTime,
@@ -275,7 +277,11 @@ function PreimageDetail({ preimage }: { preimage: FoundPreimage }) {
           Hash{decoded && " and call"}
         </summary>
         <p className="mt-1 font-mono text-xs break-all">{preimage.hash}</p>
-        {preimage.call && <CallTree call={preimage.call} />}
+        {preimage.call && (
+          <div className="overflow-x-auto">
+            <CallTree call={preimage.call} />
+          </div>
+        )}
       </details>
     </>
   )
@@ -339,7 +345,8 @@ function AccountRefunds(props: {
               onChange={() => toggle(line.key)}
             />
             <div className="min-w-0">
-              <label htmlFor={id(line.key)}>
+              {/* The name of a call can be wider than the panel is beside the referenda. */}
+              <label htmlFor={id(line.key)} className="wrap-anywhere">
                 <LineLabel line={line} chain={found.chain} />
               </label>
               {line.type === "preimage" && <PreimageDetail preimage={line.preimage} />}
@@ -529,7 +536,8 @@ function Deposits(props: {
  * What the accounts of the wallet can clear: votes on finished public referenda and voting locks
  * that can be lowered, which are read with every snapshot, and deposits and preimages, which are
  * looked for when asked. Shown below the member bar whenever a wallet is connected, and marked
- * when there is something to clear. The panel makes one transaction at a time.
+ * when there is something to clear. In a window that is too narrow for it to stand beside the
+ * referenda, it is above them and folded to a line. The panel makes one transaction at a time.
  */
 export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void }) {
   const wallet = useWallet()
@@ -537,6 +545,7 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
   const tx = useOneTx()
   // When the votes of an account were last cleared by a finalized transaction, by `ownerKey`.
   const [cleared, setCleared] = useState<ReadonlyMap<string, number>>(new Map())
+  const wide = useWide()
   if (wallet.accounts.length === 0) return null
 
   // A cleanup that was read before its votes were cleared would offer to clear them again.
@@ -548,35 +557,38 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
     const account = wallet.accounts.find((a) => a.address === cleanup.address)
     return account && needsCleanup(cleanup) ? [{ cleanup, account }] : []
   })
-  const marked =
-    pending.length > 0 || (search.status === "found" && search.found.accounts.length > 0)
+  const refunds = search.status === "found" && search.found.accounts.length > 0
+  const nothing =
+    props.cleanups.length === 0
+      ? "The votes of the wallet's accounts have not been read."
+      : outdated
+        ? "The votes are read again after the transaction."
+        : "No finished votes or expired locks to clear."
 
   return (
-    <section
-      aria-labelledby="cleanup-heading"
-      className={`mb-6 rounded-xl border p-5 ${
-        marked
+    <Fold
+      title="Account cleanup"
+      summary={
+        <>
+          {pending.length === 0 ? nothing : "There are finished votes or expired locks to clear."}
+          {refunds && " There are deposits or preimages to take back."}
+        </>
+      }
+      open={wide}
+      className={`mb-4 rounded-xl border p-4 ${
+        pending.length > 0 || refunds
           ? "border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30"
           : "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
       }`}
     >
-      <h2 id="cleanup-heading" className="text-lg font-semibold">
-        Account cleanup
-      </h2>
       {tx.finalizedAt !== null && (
-        <p role="status" className="mt-1 text-sm text-emerald-700 dark:text-emerald-400">
+        <p role="status" className="mb-2 text-sm text-emerald-700 dark:text-emerald-400">
           The last transaction was finalized at {formatTime(tx.finalizedAt)}.
         </p>
       )}
-      <h3 className="mt-2 text-sm font-semibold">Finished votes and locks</h3>
+      <h3 className="text-sm font-semibold">Finished votes and locks</h3>
       {pending.length === 0 ? (
-        <p className={`mt-1 text-sm ${muted}`}>
-          {props.cleanups.length === 0
-            ? "The votes of the wallet's accounts have not been read."
-            : outdated
-              ? "The votes are read again after the transaction."
-              : "No finished votes or expired locks to clear."}
-        </p>
+        <p className={`mt-1 text-sm ${muted}`}>{nothing}</p>
       ) : (
         <>
           <p className={`mt-1 text-sm ${muted}`}>
@@ -629,6 +641,6 @@ export function CleanupPanel(props: { cleanups: Cleanup[]; onCleaned: () => void
           })
         }
       />
-    </section>
+    </Fold>
   )
 }

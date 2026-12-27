@@ -4,7 +4,7 @@
 // kept in the control would then ask for the second signature with nothing on the page to say
 // what is being signed. So the flows are kept here, and shown wherever there is room for them.
 
-import { useEffect, useSyncExternalStore } from "react"
+import { useContext, useEffect, useSyncExternalStore } from "react"
 import type { Network } from "../chains"
 import {
   decisionDeposits,
@@ -18,6 +18,7 @@ import type { Stage } from "../gov/load"
 import type { MemberProxy } from "../gov/proxy"
 import { errorMessage } from "../util"
 import type { Account } from "../wallet"
+import { FoldedContext } from "./folded"
 import { type Submittable, type TxState, watchTx } from "./tx"
 
 /** One submission of referenda and what follows it. */
@@ -184,19 +185,21 @@ const useVersion = () => useSyncExternalStore(subscribe, () => version)
 
 /**
  * The flow of a key, if one was started. The control that calls this shows the flow, so the flow
- * is not listed with those that have lost their control. An empty key names no flow.
+ * is not listed with those that have lost their control. A control in a folded panel is not in
+ * view, so it shows no flow, and the flow is listed. An empty key names no flow.
  */
 export function useFlow(key: string): Flow | undefined {
   useVersion()
+  const folded = useContext(FoldedContext)
   useEffect(() => {
-    if (key === "") return
+    if (key === "" || folded) return
     shown.set(key, (shown.get(key) ?? 0) + 1)
     changed()
     return () => {
       shown.set(key, (shown.get(key) ?? 1) - 1)
       changed()
     }
-  }, [key])
+  }, [key, folded])
   return flows.find((flow) => flow.key === key)
 }
 
