@@ -26,8 +26,10 @@ import { useSnapshot } from "./useSnapshot"
 import { useWallet } from "./wallet"
 
 /**
- * The page: header with the wallet and whom it acts for in the Fellowship, the standing of that
- * member, the release wizard, approved upgrades, pending cleanup, and the open proposals.
+ * The page: header with the wallet and whom it acts for in the Fellowship, and below it two
+ * columns. One is about the network: the release wizard, approved upgrades, and the open
+ * proposals. The other is about the accounts of the wallet: the standing of that member, and
+ * pending cleanup. In a window that is too narrow for both, the accounts are above the network.
  */
 export default function App() {
   const { snapshot, error, refresh } = useSnapshot()
@@ -123,8 +125,12 @@ export default function App() {
     snapshot,
   )
 
+  // The column of the accounts is there only when it has something in it. Both of its panels need
+  // a wallet, and the cleanup panel shows for any wallet with accounts.
+  const accounts = wallet.accounts.length > 0
+
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8">
+    <div className={`mx-auto max-w-4xl px-4 py-8 ${accounts ? "xl:max-w-[79.5rem]" : ""}`}>
       <NamesContext.Provider value={names}>
         <FellowshipContext.Provider value={fellowship}>
           <header className="mb-6">
@@ -141,100 +147,99 @@ export default function App() {
             </p>
           </header>
 
-          <MemberBar snapshot={snapshot} onChanged={refresh} />
+          {/* The network keeps the width that it has alone, and the accounts stay in view. */}
+          <div
+            className={
+              accounts ? "xl:grid xl:grid-cols-[minmax(0,54rem)_22rem] xl:items-start xl:gap-6" : ""
+            }
+          >
+            {/* The column is on the page without a wallet too, so that the cleanup panel keeps
+                its state, such as a transaction that is under way, if the wallet is
+                disconnected. */}
+            <aside
+              aria-label="The accounts of the wallet"
+              className={
+                accounts
+                  ? "xl:sticky xl:top-4 xl:col-start-2 xl:row-start-1 xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto"
+                  : "hidden"
+              }
+            >
+              <MemberBar snapshot={snapshot} onChanged={refresh} />
+              <CleanupPanel cleanups={cleanups} onCleaned={refresh} />
+            </aside>
 
-          <CleanupPanel cleanups={cleanups} onCleaned={refresh} />
-
-          {error && (
-            <p className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
-              Could not read chain state: {error}.{" "}
-              {snapshot ? "Showing the last result." : "Retrying."}
-            </p>
-          )}
-
-          {!snapshot && !error && (
-            <p className="text-sm text-zinc-500 dark:text-zinc-400">Reading chain state…</p>
-          )}
-
-          <FlowPanel />
-
-          {snapshot && (
-            <ReleaseWizard snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
-          )}
-
-          {snapshot && (
-            <UpgradePanel
-              upgrades={chainUpgrades.filter(
-                (u) => shown === "all" || CHAINS[u.chain].network === shown,
+            <main className="min-w-0 xl:col-start-1 xl:row-start-1">
+              {error && (
+                <p className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+                  Could not read chain state: {error}.{" "}
+                  {snapshot ? "Showing the last result." : "Retrying."}
+                </p>
               )}
-              releaseHashes={releaseHashes}
-              loadedAt={snapshot.loadedAt}
-              onApplied={refresh}
-            />
-          )}
 
-          {snapshot?.unreachable.map((network) => (
-            <p key={network} className="mb-4 text-sm text-amber-800 dark:text-amber-300">
-              Could not read {NETWORKS[network].name}, so its public referenda are not shown.
-            </p>
-          ))}
+              {!snapshot && !error && (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">Reading chain state…</p>
+              )}
 
-          {snapshot && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-              <span className="text-zinc-600 dark:text-zinc-400">Show</span>
-              {([...NETWORK_IDS, "all"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={shown === option}
-                  className={choice(shown === option)}
-                  onClick={() => setShown(option)}
-                >
-                  {option === "all" ? "All" : NETWORKS[option].name}
-                </button>
+              <FlowPanel />
+
+              {snapshot && (
+                <ReleaseWizard snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
+              )}
+
+              {snapshot && (
+                <UpgradePanel
+                  upgrades={chainUpgrades.filter(
+                    (u) => shown === "all" || CHAINS[u.chain].network === shown,
+                  )}
+                  releaseHashes={releaseHashes}
+                  loadedAt={snapshot.loadedAt}
+                  onApplied={refresh}
+                />
+              )}
+
+              {snapshot?.unreachable.map((network) => (
+                <p key={network} className="mb-4 text-sm text-amber-800 dark:text-amber-300">
+                  Could not read {NETWORKS[network].name}, so its public referenda are not shown.
+                </p>
               ))}
-            </div>
-          )}
 
-          {snapshot?.pending.map((network) => (
-            <p key={network} className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
-              Reading {NETWORKS[network].name}…
-            </p>
-          ))}
+              {snapshot && (
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-zinc-600 dark:text-zinc-400">Show</span>
+                  {([...NETWORK_IDS, "all"] as const).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={shown === option}
+                      className={choice(shown === option)}
+                      onClick={() => setShown(option)}
+                    >
+                      {option === "all" ? "All" : NETWORKS[option].name}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-          {missing && (
-            <p className="mb-3 text-sm text-amber-800 dark:text-amber-300">
-              {missing} is not among the referenda shown here. It may not exist, it may be on a
-              track that the portal does not show, or it ended and its last state could not be read.
-            </p>
-          )}
+              {snapshot?.pending.map((network) => (
+                <p key={network} className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
+                  Reading {NETWORKS[network].name}…
+                </p>
+              ))}
 
-          {snapshot && proposals.length === 0 && (
-            <p className="text-sm text-zinc-500 dark:text-zinc-400">No active referenda.</p>
-          )}
+              {missing && (
+                <p className="mb-3 text-sm text-amber-800 dark:text-amber-300">
+                  {missing} is not among the referenda shown here. It may not exist, it may be on a
+                  track that the portal does not show, or it ended and its last state could not be
+                  read.
+                </p>
+              )}
 
-          <div className="space-y-4">
-            {proposals.map((proposal) => (
-              <ProposalCard
-                key={proposalAnchor(proposal)}
-                proposal={proposal}
-                fellowshipUncertain={snapshot?.fellowshipUncertain ?? true}
-                releaseHashes={releaseHashes ?? {}}
-                statuses={statuses}
-                linked={proposal === target}
-                onVoted={refresh}
-              />
-            ))}
-          </div>
-          {finishedShown.length > 0 && (
-            <section className="mt-8">
-              <h2 className="text-lg font-semibold">Finished</h2>
-              <p className="mt-1 mb-3 text-sm text-zinc-600 dark:text-zinc-400">
-                Referenda that ended in the last 24 hours, or that the address of this page links
-                to, with their final tallies.
-              </p>
+              {snapshot && proposals.length === 0 && (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">No active referenda.</p>
+              )}
+
               <div className="space-y-4">
-                {finishedShown.map((proposal) => (
+                {proposals.map((proposal) => (
                   <ProposalCard
                     key={proposalAnchor(proposal)}
                     proposal={proposal}
@@ -246,8 +251,30 @@ export default function App() {
                   />
                 ))}
               </div>
-            </section>
-          )}
+              {finishedShown.length > 0 && (
+                <section className="mt-8">
+                  <h2 className="text-lg font-semibold">Finished</h2>
+                  <p className="mt-1 mb-3 text-sm text-zinc-600 dark:text-zinc-400">
+                    Referenda that ended in the last 24 hours, or that the address of this page
+                    links to, with their final tallies.
+                  </p>
+                  <div className="space-y-4">
+                    {finishedShown.map((proposal) => (
+                      <ProposalCard
+                        key={proposalAnchor(proposal)}
+                        proposal={proposal}
+                        fellowshipUncertain={snapshot?.fellowshipUncertain ?? true}
+                        releaseHashes={releaseHashes ?? {}}
+                        statuses={statuses}
+                        linked={proposal === target}
+                        onVoted={refresh}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </main>
+          </div>
 
           <footer className="mt-6 text-xs text-zinc-500 dark:text-zinc-400">
             {snapshot && <p>Read from chain state at {formatTime(snapshot.loadedAt)}.</p>}

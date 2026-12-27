@@ -36,8 +36,10 @@ import {
 import { asMember } from "../gov/proxy"
 import { FELLOWSHIP_SUBMIT_RANK } from "../gov/release"
 import { useMember } from "../useMember"
+import { useWide } from "../useWide"
 import { type Account, useWallet } from "../wallet"
 import { AccountName } from "./AccountName"
+import { Fold } from "./Fold"
 import { formatDate, formatDateTime, formatUnits, relativeTime, shortHex } from "./format"
 import { OpenReferendum } from "./OpenReferendum"
 import { choice, useSubmit } from "./tx"
@@ -319,7 +321,7 @@ function WishChoice(props: { member: Member; wish: Wish; onChange: (wish: Wish) 
   return (
     <fieldset>
       <legend className="text-sm font-medium">Ask for</legend>
-      <div className="mt-1 grid gap-2 sm:grid-cols-2">
+      <div className="mt-1 grid gap-2 @lg:grid-cols-2">
         {wishes.map((option) => (
           <label
             key={option}
@@ -596,7 +598,9 @@ function Wishes(props: {
  * Renders nothing when the account acts for no member.
  *
  * The panel is framed in amber when a demotion is a month away or less, and in red once it is
- * due.
+ * due. In a window that is too narrow for it to stand beside the referenda, it is above them and
+ * folded to a line, unless it is framed so. A panel that the visitor folded follows the frame
+ * again when the frame changes, or the member does, so that a demotion that comes near is seen.
  */
 export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => void }) {
   const { snapshot, onChanged } = props
@@ -609,6 +613,7 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
     snapshot,
   )
   const account = wallet.selected
+  const wide = useWide()
   if (!actor || !account || !member) return null
 
   const referenda = referendaOn(snapshot?.proposals ?? [], member.address, member.rank)
@@ -645,35 +650,56 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
   const claimable = step?.type === "payout" && (permitted?.has("payout") ?? false)
   const claimAmount = step?.type === "payout" ? amountOf(step.amount, asset) : null
 
+  // What the folded panel says of the deadline, which the meter gives in full.
+  const deadline =
+    member.demotion &&
+    `${member.rank === 0 ? "Removal" : "Demotion"} is possible ${
+      demotionTone(member) === "overdue"
+        ? "now"
+        : relativeTime(relayTime(member, member.demotion.at))
+    }.`
+
   return (
-    <section
-      aria-labelledby="member-heading"
-      className={`mb-6 rounded-xl border p-4 shadow-sm ${frame}`}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 id="member-heading" className="text-base font-semibold">
-          Fellowship membership
-          {actor.proxy && (
-            <span className="font-normal">
-              {" "}
-              of <AccountName address={member.address} network="polkadot" />, by proxy
-            </span>
-          )}
-        </h2>
-        <p className={`text-sm ${muted}`}>
+    <Fold
+      title="Fellowship membership"
+      note={
+        <>
           Rank {member.rank}
           {member.rank > 0 && member.tracked && (member.active ? ", active" : ", passive")}
+          {actor.proxy && ", by proxy"}.
+        </>
+      }
+      summary={
+        (deadline || claimable) && (
+          <>
+            {deadline}
+            {claimable && (
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {" "}
+                {claimAmount ?? "Salary"} to claim.
+              </span>
+            )}
+          </>
+        )
+      }
+      open={wide || tone !== "calm"}
+      about={`${member.address}-${tone}`}
+      className={`@container mb-4 rounded-xl border p-4 shadow-sm ${frame}`}
+    >
+      {actor.proxy && (
+        <p className="mb-3 text-sm">
+          The membership of <AccountName address={member.address} network="polkadot" />, by proxy.
         </p>
-      </div>
+      )}
 
       {!member.tracked ? (
-        <p className={`mt-2 text-sm ${muted}`}>
+        <p className={`text-sm ${muted}`}>
           The Fellowship&apos;s core pallet does not track this member, so it has no deadlines,
           evidence, or salary.
         </p>
       ) : (
         <>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 @lg:grid-cols-2">
             <DemotionMeter member={member} />
             <PromotionMeter member={member} />
           </div>
@@ -721,6 +747,6 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
           </details>
         </>
       )}
-    </section>
+    </Fold>
   )
 }

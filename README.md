@@ -16,7 +16,7 @@ The portal:
   A preimage is noted for the member too if the kind of proxy permits it, as `NonTransfer` does,
   and by the account that signs if not. Proxies with a delay are not supported, and public
   referenda are always acted on by the connected account itself.
-- Shows a Fellowship member its standing at the top of the page: when its rank can next be
+- Shows a Fellowship member its standing beside the referenda: when its rank can next be
   demoted, flagged from a month before, and when it can next be promoted. From there the member
   chooses to ask for retention or promotion, and puts forward as evidence the link to the pull
   request of `polkadot-fellows/Evaluations` that argues for it. A member of rank 3 or higher can
@@ -59,6 +59,15 @@ The portal:
 
 The portal presents a unified view of the network, exposing details like specific parachains only
 when pertinent to evaluating a proposal.
+
+The page has two columns once a wallet is connected. One is about the network: the release wizard,
+approved upgrades, and the referenda. The other is about the accounts of the wallet: Fellowship
+membership and account cleanup. It stays in view while the referenda scroll. A window narrower than
+1,280 pixels has one column, with the accounts above the network. There, the panels of the accounts
+are folded to a line each that says what needs attention, so that the referenda stay near the top.
+The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The
+release wizard is folded at any width, unless a link opened it. A submission that is under way
+is listed under "Your submissions" while its panel is folded.
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
