@@ -484,6 +484,19 @@ export async function decodeCallData(
 }
 
 /**
+ * The call that `bytes` decode to on a chain's live runtime, encoded again. It is `bytes` itself
+ * unless they hold more than the call, such as bytes after its end, which decoding passes over.
+ *
+ * The untyped API is used on purpose. The typed one refuses to encode a call whose type in the
+ * live runtime differs from the bundled descriptors, and the call may be any call of the runtime.
+ */
+export async function reencodeCallData(chain: ChainId, bytes: Uint8Array): Promise<Uint8Array> {
+  const api = getClient(chain).getUnsafeApi()
+  const tx = await withTimeout(api.txFromCallData(bytes), CHAINS[chain].name)
+  return withTimeout(tx.getEncodedData(), CHAINS[chain].name)
+}
+
+/**
  * Whether `pallet.name` is a call of the chain's live runtime that accepts these arguments. Used
  * to tell a nested call apart from other values of the same shape, such as origins.
  */
