@@ -83,6 +83,15 @@ export function fellowshipBlock(
 }
 
 /**
+ * What happens to a call on the Whitelisted Caller track when its public referendum is approved
+ * before the Fellowship has whitelisted it (`dispatch_whitelisted_call_with_preimage` in
+ * `pallet-whitelist`). It follows the sentence that says when the call is dispatched.
+ */
+export const DEFERRED_NOTE =
+  "If the Fellowship has not whitelisted the call by then, the dispatch is deferred. Once the " +
+  "call is whitelisted, any account can make it."
+
+/**
  * Why the selected account should not open a public referendum on a track of a network, if
  * anything. `existing` is the proposal on the page that already carries the call, if there is one,
  * and `status` what is known of the selected account. `submissionDeposit` is what the submission

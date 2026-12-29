@@ -21,10 +21,20 @@ import {
   systemApi,
 } from "../chains"
 import { loadReleaseHashes } from "./versions"
-import { blake2Hex, type CallNode, decodeCall, effects, hexOf, isCallTo, walk } from "./decode"
+import {
+  blake2Hex,
+  type CallNode,
+  chainLabel,
+  decodeCall,
+  effects,
+  hexOf,
+  isCallTo,
+  walk,
+} from "./decode"
 import { orNothing } from "../util"
 import { asMember, type MemberProxy } from "./proxy"
 import { type LocalRuntime, readVersion } from "./local"
+import { trackName } from "./load"
 import { type PublicTrack, WHITELISTED_CALLER } from "./tracks"
 
 /**
@@ -34,7 +44,10 @@ import { type PublicTrack, WHITELISTED_CALLER } from "./tracks"
 export type OpengovLib = typeof Opengov
 
 const REPO = "polkadot-fellows/runtimes"
-/** Blocks after approval at which the upgrade enacts, as the command line tool defaults to. */
+/**
+ * Blocks after approval that a referendum asks for before its call is dispatched, as the command
+ * line tool defaults to. A track can make the wait longer: See `SubmissionTerms.enactsAfter`.
+ */
 export const ENACT_AFTER = 10
 const VERSION_TIMEOUT_MS = 15_000
 /** Fellowship rank needed to submit a Fellowship referendum (`SubmitOrigin` on Collectives). */
@@ -224,7 +237,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * An upgrade proposal and its referenda, built from a release or local runtimes and checked
  * against the live runtimes.
  */
-export interface BuiltUpgrade {
+export interface BuiltUpgrade extends SubmissionTerms {
   /** The network being upgraded. */
   network: Network
   /** Where the runtimes come from. */
@@ -242,8 +255,41 @@ export interface BuiltUpgrade {
   tree: CallNode
   /** The referendum submissions and preimages, as `opengov` built them. */
   calls: Opengov.ReferendumCalls
+}
+
+/** What a network's Asset Hub says of submitting a public referendum on one of its tracks. */
+export interface SubmissionTerms {
   /** What submitting the public referendum reserves on the Asset Hub, besides the preimage. */
   submissionDeposit: bigint
+  /**
+   * Relay Chain blocks between the approval of the public referendum and the dispatch of the
+   * call: the delay that the referendum asks for, or the least that its track allows if that is
+   * longer (`schedule_enactment` in `pallet-referenda`).
+   */
+  enactsAfter: number
+}
+
+/**
+ * Read what submitting a public referendum on a track takes. Throws unless the live runtime has
+ * the track under the ID and name that the portal knows it by, since the origin that the
+ * referendum is submitted with rests on those.
+ */
+export async function submissionTerms(
+  network: Network,
+  track: PublicTrack,
+): Promise<SubmissionTerms> {
+  const api = assetHubApi(network)
+  const [tracks, submissionDeposit] = await Promise.all([
+    api.constants.Referenda.Tracks(),
+    api.constants.Referenda.SubmissionDeposit(),
+  ])
+  const live = tracks.find(([id]) => id === track.id)?.[1]
+  if (!live || trackName(live.name) !== trackName(track.name))
+    throw new Error(
+      `${chainLabel({ id: NETWORKS[network].assetHub })} does not have the ${track.label} ` +
+        `track under ID ${track.id}. The portal is probably out of date with the runtime.`,
+    )
+  return { submissionDeposit, enactsAfter: Math.max(ENACT_AFTER, live.min_enactment_period) }
 }
 
 const hexArg = (node: CallNode, key: string) => hexOf((node.args as Record<string, unknown>)[key])
@@ -399,7 +445,7 @@ export async function fellowshipCallsFor(
  * of a release are downloaded, checked against the release, and hashed first. The chains are
  * batched in the order of `CHAIN_IDS`, whatever the order of `plans`, so that the same selection
  * always gives the same call hash. Throws unless the result, decoded against the live runtimes,
- * is exactly the intended upgrade.
+ * is exactly the intended upgrade, and as `submissionTerms` does.
  */
 export async function buildUpgrade(
   lib: OpengovLib,
@@ -512,8 +558,8 @@ export async function buildUpgrade(
   // Check 3: the public referendum dispatches this proposal, on the Whitelisted Caller track.
   await checkPublicCalls(calls, proposal, network)
 
-  const submissionDeposit = await assetHubApi(network).constants.Referenda.SubmissionDeposit()
   return {
+    ...(await submissionTerms(network, WHITELISTED_CALLER)),
     network,
     source: source.kind,
     tag: source.kind === "release" ? source.release.tag : null,
@@ -521,7 +567,6 @@ export async function buildUpgrade(
     proposal,
     tree,
     calls,
-    submissionDeposit,
   }
 }
 

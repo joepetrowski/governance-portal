@@ -14,13 +14,19 @@ const live = vi.hoisted(() => ({
   submitted: [] as unknown[],
   /** The upgrade that each chain has authorized, if any. */
   authorized: {} as Record<string, { code_hash: string; check_version: boolean }>,
+  /** The tracks of the Asset Hub's referenda, as the `Tracks` constant gives them. */
+  tracks: [] as [number, { name: string; min_enactment_period: number }][],
 }))
 
 vi.mock("../src/chains", async (original) => ({
   ...(await original<typeof import("../src/chains")>()),
   ...(await import("./offline")),
   // What building, planning, and applying read from the live chains, besides decoding.
-  assetHubApi: () => ({ constants: { Referenda: { SubmissionDeposit: async () => 10n ** 11n } } }),
+  assetHubApi: () => ({
+    constants: {
+      Referenda: { SubmissionDeposit: async () => 10n ** 11n, Tracks: async () => live.tracks },
+    },
+  }),
   systemApi: (chain: string) => ({
     constants: {
       System: {
@@ -66,7 +72,8 @@ const {
   readRuntimeFile,
   readRuntimeFiles,
 } = await import("../src/gov/local")
-const { buildUpgrade, planLocal } = await import("../src/gov/release")
+const { buildUpgrade, planLocal, submissionTerms } = await import("../src/gov/release")
+const { PUBLIC_TRACKS } = await import("../src/gov/tracks")
 const { applyFile, loadChainUpgrades } = await import("../src/gov/apply")
 const { blake2Hex } = await import("../src/gov/decode")
 const { CHAIN_IDS, CHAINS } = await import("../src/chains")
@@ -84,6 +91,8 @@ beforeEach(() => {
   live.versionReads = []
   live.submitted = []
   live.authorized = {}
+  // The chain pads a track's name with null bytes to a fixed length.
+  live.tracks = [[1, { name: "whitelisted_caller\0\0\0\0\0\0\0", min_enactment_period: 100 }]]
 })
 
 const text = (s: string) => [...new TextEncoder().encode(s)]
@@ -428,6 +437,39 @@ describe("buildUpgrade from local runtimes", () => {
     })
     expect(built.proposal).toEqual(expected)
     expect(built.calls.whitelisted_call_hash).toBe(expected.hash)
+  })
+
+  it("says when the call is dispatched, which the track can make later than asked", async () => {
+    const build = () =>
+      buildUpgrade(lib, { kind: "hashes" }, "polkadot", [localPlan("relay", HASH_A)], noDownloads)
+    const built = await build()
+    expect(built.enactsAfter).toBe(100)
+    expect(built.submissionDeposit).toBe(10n ** 11n)
+    // A track that allows less than the referendum asks for leaves what it asks for.
+    live.tracks = [[1, { name: "whitelisted_caller", min_enactment_period: 5 }]]
+    expect((await build()).enactsAfter).toBe(10)
+  })
+
+  it("reads the terms of the track that is asked for", async () => {
+    const stakingAdmin = PUBLIC_TRACKS.find((track) => track.name === "staking_admin")!
+    live.tracks.push([10, { name: "staking_admin", min_enactment_period: 300 }])
+    expect(await submissionTerms("kusama", stakingAdmin)).toEqual({
+      submissionDeposit: 10n ** 11n,
+      enactsAfter: 300,
+    })
+    live.tracks = [[1, { name: "staking_admin", min_enactment_period: 300 }]]
+    await expect(submissionTerms("kusama", stakingAdmin)).rejects.toThrow(
+      /Kusama Asset Hub does not have the Staking Admin track under ID 10/,
+    )
+  })
+
+  it("refuses when the live runtime does not have the track as the portal knows it", async () => {
+    const build = () =>
+      buildUpgrade(lib, { kind: "hashes" }, "polkadot", [localPlan("relay", HASH_A)], noDownloads)
+    live.tracks = [[1, { name: "staking_admin", min_enactment_period: 100 }]]
+    await expect(build()).rejects.toThrow(/does not have the Whitelisted Caller track under ID 1/)
+    live.tracks = [[2, { name: "whitelisted_caller", min_enactment_period: 100 }]]
+    await expect(build()).rejects.toThrow(/does not have the Whitelisted Caller track under ID 1/)
   })
 
   it("builds from files, end to end", async () => {

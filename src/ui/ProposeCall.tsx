@@ -24,6 +24,7 @@ import { loadOpengov } from "./opengov"
 import { Prose } from "./Prose"
 import { Short } from "./Short"
 import {
+  DEFERRED_NOTE,
   fellowshipBlock,
   fellowshipFlowKey,
   publicBlock,
@@ -174,6 +175,7 @@ function Built(props: {
             "deposit can be placed. "}
         The call is dispatched {built.enactsAfter.toLocaleString("en-US")} blocks (
         {duration(built.enactsAfter, RELAY_BLOCK_MS)}) after the public referendum is approved.
+        {track.whitelisted && ` ${DEFERRED_NOTE}`}
       </p>
       <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
         {query === null ? (

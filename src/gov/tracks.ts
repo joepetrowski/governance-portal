@@ -5,7 +5,8 @@
 // the other in code (`TracksInfo::track_for` in `governance/tracks.rs` of each Asset Hub runtime
 // in `polkadot-fellows/runtimes`). So the pairs below are copied from there, and are the same on
 // Polkadot and Kusama. A test checks the ID and name of each against the bundled metadata, and
-// `buildProposal` checks them against the live runtime.
+// `submissionTerms` in `release.ts`, which every referendum is built through, checks them against
+// the live runtime.
 
 /** A track of public referenda that the portal shows, and on which it can open a referendum. */
 export interface PublicTrack {

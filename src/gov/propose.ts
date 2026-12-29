@@ -9,10 +9,17 @@
 
 import type * as Opengov from "opengov"
 import { fromHex, toHex } from "polkadot-api/utils"
-import { assetHubApi, CHAINS, type Network, NETWORKS, reencodeCallData } from "../chains"
+import { CHAINS, type Network, NETWORKS, reencodeCallData } from "../chains"
 import { blake2Hex, type CallNode, chainLabel, decodeCall } from "./decode"
-import { type Proposal, trackName } from "./load"
-import { checkFellowshipCalls, checkPublicCalls, ENACT_AFTER, type OpengovLib } from "./release"
+import type { Proposal } from "./load"
+import {
+  checkFellowshipCalls,
+  checkPublicCalls,
+  ENACT_AFTER,
+  type OpengovLib,
+  type SubmissionTerms,
+  submissionTerms,
+} from "./release"
 import type { PublicTrack } from "./tracks"
 
 /**
@@ -125,22 +132,11 @@ export async function recheckProposal(lib: OpengovLib, built: ProposalCalls): Pr
 }
 
 /** A proposed call and its referenda, with what the chain says of submitting them. */
-export interface BuiltProposal extends ProposalCalls {
-  /** What submitting the public referendum reserves on the Asset Hub, besides the preimage. */
-  submissionDeposit: bigint
-  /**
-   * Relay Chain blocks between the approval of the public referendum and the dispatch of the
-   * call: the delay that the referendum asks for, or the least that its track allows if that is
-   * longer (`schedule_enactment` in `pallet-referenda`).
-   */
-  enactsAfter: number
-}
+export interface BuiltProposal extends ProposalCalls, SubmissionTerms {}
 
 /**
  * Build and check the referenda for a call as `proposalCalls` does, and read what submitting them
- * takes. Throws as `proposalCalls` does, and also unless the live runtime has the track under the
- * ID and name that the portal knows it by, since the origin that the referendum is submitted with
- * rests on those.
+ * takes. Throws as `proposalCalls` and `submissionTerms` do.
  */
 export async function buildProposal(
   lib: OpengovLib,
@@ -149,22 +145,7 @@ export async function buildProposal(
   bytes: Uint8Array,
 ): Promise<BuiltProposal> {
   const built = await proposalCalls(lib, network, track, bytes)
-  const api = assetHubApi(network)
-  const [tracks, submissionDeposit] = await Promise.all([
-    api.constants.Referenda.Tracks(),
-    api.constants.Referenda.SubmissionDeposit(),
-  ])
-  const live = tracks.find(([id]) => id === track.id)?.[1]
-  if (!live || trackName(live.name) !== trackName(track.name))
-    throw new Error(
-      `${chainLabel({ id: NETWORKS[network].assetHub })} does not have the ${track.label} ` +
-        `track under ID ${track.id}. The portal is probably out of date with the runtime.`,
-    )
-  return {
-    ...built,
-    submissionDeposit,
-    enactsAfter: Math.max(ENACT_AFTER, live.min_enactment_period),
-  }
+  return { ...built, ...(await submissionTerms(network, track)) }
 }
 
 /**

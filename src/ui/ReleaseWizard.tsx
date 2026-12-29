@@ -1,11 +1,17 @@
 import { useContext, useEffect, useRef, useState } from "react"
 import { useFellowship } from "../actor"
-import { CHAINS, type ChainId, type Network, NETWORK_IDS, NETWORKS } from "../chains"
+import {
+  CHAINS,
+  type ChainId,
+  type Network,
+  NETWORK_IDS,
+  NETWORKS,
+  RELAY_BLOCK_MS,
+} from "../chains"
 import type { Proposal, Snapshot } from "../gov/load"
 import {
   type BuiltUpgrade,
   buildUpgrade,
-  ENACT_AFTER,
   type ChainPlan,
   fellowshipSubmitAllTx,
   fellowshipSubmitTx,
@@ -28,12 +34,13 @@ import { WHITELISTED_CALLER } from "../gov/tracks"
 import type { AccountStatus } from "../gov/votes"
 import { useWallet } from "../wallet"
 import { CallTree } from "./CallTree"
-import { formatList } from "./format"
+import { duration, formatList } from "./format"
 import { Short } from "./Short"
 import { loadOpengov } from "./opengov"
 import { flowActive, useFlow } from "./flows"
 import { Fold } from "./Fold"
 import {
+  DEFERRED_NOTE,
   fellowshipBlock,
   fellowshipFlowKey,
   publicBlock,
@@ -248,8 +255,9 @@ function Result(props: {
       </p>
       <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
         Once submitted, each referendum appears in the list below, where its decision deposit can be
-        placed. The call is dispatched {ENACT_AFTER} blocks after the public referendum is approved,
-        and each chain's upgrade then waits to be applied.
+        placed. The call is dispatched {built.enactsAfter.toLocaleString("en-US")} blocks (
+        {duration(built.enactsAfter, RELAY_BLOCK_MS)}) after the public referendum is approved, and
+        each chain's upgrade then waits to be applied. {DEFERRED_NOTE}
       </p>
       <details className="mt-3">
         <summary className="cursor-pointer text-sm font-medium text-zinc-700 dark:text-zinc-300">
