@@ -19,6 +19,7 @@ import {
 import { formatBalance, formatList } from "../ui/format"
 import { type Curve, delay, threshold } from "./curves"
 import { knownFloor, rememberFloor } from "./floors"
+import { PUBLIC_TRACKS } from "./tracks"
 import {
   type Bounded,
   type LastState,
@@ -38,8 +39,8 @@ import {
   walk,
 } from "./decode"
 
-/** Public tracks shown for now: root, whitelisted_caller, staking_admin. */
-const OPEN_TRACKS = new Set([0, 1, 10])
+/** IDs of the public tracks shown for now: root, whitelisted_caller, staking_admin. */
+const OPEN_TRACKS = new Set(PUBLIC_TRACKS.map((track) => track.id))
 
 /** Where a referendum is in its life cycle. Blocks are on the clock of its stage. */
 export type StageStatus =

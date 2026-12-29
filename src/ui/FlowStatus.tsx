@@ -1,4 +1,5 @@
 import { dismissFlow, type Flow, useOrphanFlows } from "./flows"
+import { Prose } from "./Prose"
 import { TxStatus } from "./TxStatus"
 
 /** Where a flow is: the submission, what the second transaction does, and how that one fares. */
@@ -44,7 +45,9 @@ export function FlowPanel() {
       <ul className="mt-2 space-y-3">
         {flows.map((flow) => (
           <li key={flow.key}>
-            <p className="text-sm font-medium">{flow.title}</p>
+            <p className="text-sm font-medium">
+              <Prose>{flow.title}</Prose>
+            </p>
             <FlowStatus flow={flow} />
             {flow.over && (
               <button

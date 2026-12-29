@@ -28,7 +28,8 @@ interface Props {
 
 /**
  * A link to the card. Following it puts the card in the address of the page, and copies that
- * address without the release wizard's selection, which is no part of a link to a referendum.
+ * address without what a panel that proposes has put in it, such as the release wizard's
+ * selection, which is no part of a link to a referendum.
  */
 function CardLink({ anchor }: { anchor: string }) {
   const [copied, setCopied] = useState(false)

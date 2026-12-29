@@ -1,13 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react"
-import { type FellowshipActor, useFellowship } from "../actor"
+import { useContext, useEffect, useRef, useState } from "react"
+import { useFellowship } from "../actor"
 import { CHAINS, type ChainId, type Network, NETWORK_IDS, NETWORKS } from "../chains"
-import type { Proposal, Snapshot, Stage } from "../gov/load"
+import type { Proposal, Snapshot } from "../gov/load"
 import {
   type BuiltUpgrade,
   buildUpgrade,
   ENACT_AFTER,
   type ChainPlan,
-  FELLOWSHIP_SUBMIT_RANK,
   fellowshipSubmitAllTx,
   fellowshipSubmitTx,
   fetchAssetViaProxy,
@@ -24,17 +23,26 @@ import {
   parseRuntimeHashes,
   readRuntimeFiles,
 } from "../gov/local"
+import { existingProposal } from "../gov/propose"
+import { WHITELISTED_CALLER } from "../gov/tracks"
 import type { AccountStatus } from "../gov/votes"
 import { useWallet } from "../wallet"
 import { CallTree } from "./CallTree"
-import { formatBalance, formatList } from "./format"
+import { formatList } from "./format"
 import { Short } from "./Short"
 import { loadOpengov } from "./opengov"
-import { flowActive, flowSubmitted, useFlow } from "./flows"
-import { FlowStatus } from "./FlowStatus"
+import { flowActive, useFlow } from "./flows"
 import { Fold } from "./Fold"
-import { OpenReferendum } from "./OpenReferendum"
-import { choice, type Submittable } from "./tx"
+import {
+  fellowshipBlock,
+  fellowshipFlowKey,
+  publicBlock,
+  publicFlowKey,
+  SentContext,
+  whitelistKey,
+} from "./submit"
+import { SubmitStep } from "./SubmitStep"
+import { choice } from "./tx"
 import {
   planNote,
   preselectFor,
@@ -59,84 +67,6 @@ type Loaded = {
   text?: string
 }
 
-/**
- * The hashes of the calls whose Fellowship referendum was submitted from this page, and the way to
- * add to them. Several steps can open the same referendum, and the list of proposals only shows it
- * after finality, so the steps tell each other.
- */
-const SentContext = createContext<{
-  sent: ReadonlySet<string>
-  markSent: (hashes: string[]) => void
-}>({ sent: new Set(), markSent: () => {} })
-
-/** One of the two transactions, with its submit button and what stands in the way of it. */
-function SubmitStep(props: {
-  title: string
-  detail: string
-  /** Names what the step opens, the same in every control that can open it. See `Flow.key`. */
-  flowKey: string
-  /** What the step opens, in words, for when its progress is shown away from the step. */
-  flowTitle: string
-  /** Whose referenda it opens. */
-  body: Stage["body"]
-  /** The network whose chain hosts them. */
-  network: Network
-  /** How many referenda it opens. One if left out. */
-  count?: number
-  /** What the submission reserves from the account, besides fees. */
-  reserves?: bigint
-  /** Why it should not be submitted, if anything. */
-  blocked: string | null
-  /** For a Fellowship step, the hashes of the calls that its referenda whitelist. */
-  whitelists?: string[]
-  status: AccountStatus | undefined
-  /** For a Fellowship step, the member that it is submitted for by proxy, if any. */
-  proxy?: FellowshipActor["proxy"]
-  makeTx: () => Promise<Submittable>
-  onSubmitted: () => void
-}) {
-  const wallet = useWallet()
-  const account = wallet.selected
-  // A submission that is under way or went through is followed here, whatever else has changed:
-  // It must not be offered again, and what it asks the wallet to sign must stay on the page.
-  const flow = useFlow(props.flowKey)
-  const active = flowActive(flow)
-  const submitted = flowSubmitted(flow)
-  const { markSent } = useContext(SentContext)
-  const hashes = (props.whitelists ?? []).join(",")
-  useEffect(() => {
-    if (submitted && hashes !== "") markSent(hashes.split(","))
-  }, [submitted, hashes, markSent])
-  return (
-    <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <h4 className="font-medium">{props.title}</h4>
-      <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{props.detail}</p>
-      {active && flow ? (
-        <FlowStatus flow={flow} />
-      ) : props.blocked ? (
-        <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">{props.blocked}</p>
-      ) : !account ? (
-        <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">Connect a wallet to submit.</p>
-      ) : (
-        <OpenReferendum
-          flowKey={props.flowKey}
-          title={props.flowTitle}
-          body={props.body}
-          network={props.network}
-          count={props.count}
-          reserves={props.reserves}
-          label="Submit"
-          account={account}
-          status={props.status}
-          proxy={props.proxy}
-          makeTx={props.makeTx}
-          onDone={props.onSubmitted}
-        />
-      )}
-    </section>
-  )
-}
-
 /** Address of this page that reopens the wizard on the same upgrade. */
 function shareLink(built: BuiltUpgrade): string {
   const url = new URL(window.location.href)
@@ -146,42 +76,10 @@ function shareLink(built: BuiltUpgrade): string {
 
 /** The proposal that already carries a built upgrade's call, matched by the whitelisted hash. */
 const existingFor = (built: BuiltUpgrade, proposals: Proposal[]) =>
-  proposals.find((p) => p.network === built.network && p.whitelist?.hash === built.proposal.hash)
+  existingProposal({ ...built, track: WHITELISTED_CALLER }, proposals)
 
-/**
- * Why whoever acts in the Fellowship for the selected account should not open the Fellowship
- * referendum, if anything.
- */
-function fellowshipBlock(
-  existing: Proposal | undefined,
-  actor: FellowshipActor | null,
-  snapshot: Snapshot,
-  /** Whether it was submitted from this page already, by this step or another. */
-  sent: boolean,
-): string | null {
-  if (existing?.fellowship)
-    return `Already open as Fellowship referendum #${existing.fellowship.index}.`
-  if (sent) return "Submitted from this page. It appears in the list below once it is finalized."
-  if (existing?.whitelist?.whitelisted) return "The Fellowship has already whitelisted this call."
-  if (existing?.whitelist?.whitelisted === null)
-    return "Whether the Fellowship has whitelisted this call could not be read. Try again shortly."
-  if (snapshot.fellowshipUncertain)
-    return (
-      "Cannot tell whether a Fellowship referendum for this call is already open, because an " +
-      "open Fellowship referendum could not be read in full. Try again shortly."
-    )
-  const status = actor?.status
-  if (status && (status.rank ?? -1) < FELLOWSHIP_SUBMIT_RANK)
-    return (
-      `Needs a Fellowship member of rank ${FELLOWSHIP_SUBMIT_RANK} or higher. ` +
-      (status.rank === null
-        ? "The selected account is not a member."
-        : actor.proxy
-          ? `The member that the selected account acts for has rank ${status.rank}.`
-          : `The selected account has rank ${status.rank}.`)
-    )
-  return null
-}
+/** How the call of a built upgrade is named among the whitelisted calls. See `whitelistKey`. */
+const keyOf = (built: BuiltUpgrade) => whitelistKey(built.network, built.proposal.hash)
 
 /**
  * Offered when upgrades for more than one network are built and none of their Fellowship
@@ -196,14 +94,14 @@ function AllFellowship(props: {
   const { actor } = useFellowship()
   const proxy = actor?.proxy ?? null
   const { sent } = useContext(SentContext)
-  const flowKey = `fellowship:${props.builts.map((b) => b.proposal.hash).join("+")}`
+  const flowKey = fellowshipFlowKey(...props.builts.map(keyOf))
   const active = flowActive(useFlow(flowKey))
   const blocks = props.builts.map((b) =>
     fellowshipBlock(
       existingFor(b, props.snapshot.proposals),
       actor,
       props.snapshot,
-      sent.has(b.proposal.hash),
+      sent.has(keyOf(b)),
     ),
   )
   // If any of them is open already, the remaining one is submitted from its own section. A
@@ -234,7 +132,7 @@ function AllFellowship(props: {
       status={actor?.status}
       proxy={proxy}
       blocked={blocks.find((b) => b !== null) ?? null}
-      whitelists={props.builts.map((b) => b.proposal.hash)}
+      whitelists={props.builts.map(keyOf)}
       makeTx={() => fellowshipSubmitAllTx(props.builts, proxy)}
       onSubmitted={props.onSubmitted}
     />
@@ -249,7 +147,6 @@ function Result(props: {
 }) {
   const { built } = props
   const { network } = built
-  const { assetHub } = NETWORKS[network]
   const hub = `${network === "kusama" ? "Kusama " : ""}Asset Hub`
   const wallet = useWallet()
   const [copied, setCopied] = useState(false)
@@ -263,27 +160,15 @@ function Result(props: {
   const { sent } = useContext(SentContext)
   const { actor } = useFellowship()
   const proxy = actor?.proxy ?? null
-  const fellowshipBlocked = fellowshipBlock(
+  const fellowshipBlocked = fellowshipBlock(existing, actor, props.snapshot, sent.has(keyOf(built)))
+  const publicBlocked = publicBlock(
+    network,
+    WHITELISTED_CALLER,
     existing,
-    actor,
     props.snapshot,
-    sent.has(built.proposal.hash),
+    status,
+    built.submissionDeposit,
   )
-  const unread =
-    props.snapshot.pending.includes(network) || props.snapshot.unreachable.includes(network)
-  const publicBlocked = existing?.open
-    ? `Already open as public referendum #${existing.open.index}.`
-    : unread
-      ? `Cannot tell whether this referendum is already open, because the referenda of ${
-          NETWORKS[network].name
-        } are not read yet. Try again shortly.`
-      : status?.unread.includes(network)
-        ? `Unable to read the balance of the selected account on ${hub}. Try again shortly.`
-        : status && status.free[assetHub] < built.submissionDeposit
-          ? `Needs ${formatBalance(built.submissionDeposit, network)} free on ${hub} for the ` +
-            "submission deposit, and a little more for the preimage. The selected account has " +
-            `${formatBalance(status.free[assetHub], network)}.`
-          : null
 
   return (
     <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800">
@@ -312,14 +197,14 @@ function Result(props: {
                 "over the bridge."
               : "On Collectives, for the Fellowship to whitelist the upgrade."
           }
-          flowKey={`fellowship:${built.proposal.hash}`}
+          flowKey={fellowshipFlowKey(keyOf(built))}
           flowTitle={`Fellowship referendum for ${upgradeOf}`}
           body="fellowship"
           network="polkadot"
           status={actor?.status}
           proxy={proxy}
           blocked={fellowshipBlocked}
-          whitelists={[built.proposal.hash]}
+          whitelists={[keyOf(built)]}
           makeTx={() => fellowshipSubmitTx(built, proxy)}
           onSubmitted={props.onSubmitted}
         />
@@ -329,7 +214,7 @@ function Result(props: {
             `On ${hub}, on the Whitelisted Caller track. ` +
             "Notes the preimage if it is not on chain yet."
           }
-          flowKey={`open:${network}:${built.proposal.hash}`}
+          flowKey={publicFlowKey(network, WHITELISTED_CALLER, built.proposal.hash)}
           flowTitle={`Public referendum for ${upgradeOf}`}
           body="open"
           network={network}
@@ -708,13 +593,6 @@ export function ReleaseWizard(props: {
   // A shared link loads its runtimes right away.
   const [busy, setBusy] = useState(shared !== null)
   const [error, setError] = useState<string | null>(null)
-  const [sent, setSent] = useState<ReadonlySet<string>>(new Set())
-  // Adding hashes that are all there already changes nothing, so that telling twice is harmless.
-  const markSent = useCallback(
-    (hashes: string[]) =>
-      setSent((all) => (hashes.every((h) => all.has(h)) ? all : new Set([...all, ...hashes]))),
-    [],
-  )
 
   const show = (reading: Promise<Loaded>) =>
     reading
@@ -835,38 +713,34 @@ export function ReleaseWizard(props: {
         </p>
       )}
       {loaded && !changed && (
-        <SentContext.Provider value={{ sent, markSent }}>
-          <div className="mt-4">
-            <SourceNote loaded={loaded} />
-            <div className="mt-3 space-y-3">
-              {NETWORK_IDS.filter(
-                // Local runtimes need not cover both networks.
-                (network) =>
-                  loaded.source.kind === "release" ||
-                  loaded.plans.some((p) => p.offer && CHAINS[p.chain].network === network),
-              ).map((network) => (
-                <NetworkUpgrade
-                  key={`${loaded.id}-${network}`}
-                  network={network}
-                  loaded={loaded}
-                  preselect={preselectFor(shared, loaded.fromLink, network)}
-                  onBuilt={(built) =>
-                    setBuilts((all) => ({ ...all, [network]: built ?? undefined }))
-                  }
-                  snapshot={props.snapshot}
-                  statuses={props.statuses}
-                  onSubmitted={props.onSubmitted}
-                />
-              ))}
-              <AllFellowship
-                builts={NETWORK_IDS.flatMap((n) => builts[n] ?? [])}
+        <div className="mt-4">
+          <SourceNote loaded={loaded} />
+          <div className="mt-3 space-y-3">
+            {NETWORK_IDS.filter(
+              // Local runtimes need not cover both networks.
+              (network) =>
+                loaded.source.kind === "release" ||
+                loaded.plans.some((p) => p.offer && CHAINS[p.chain].network === network),
+            ).map((network) => (
+              <NetworkUpgrade
+                key={`${loaded.id}-${network}`}
+                network={network}
+                loaded={loaded}
+                preselect={preselectFor(shared, loaded.fromLink, network)}
+                onBuilt={(built) => setBuilts((all) => ({ ...all, [network]: built ?? undefined }))}
                 snapshot={props.snapshot}
                 statuses={props.statuses}
                 onSubmitted={props.onSubmitted}
               />
-            </div>
+            ))}
+            <AllFellowship
+              builts={NETWORK_IDS.flatMap((n) => builts[n] ?? [])}
+              snapshot={props.snapshot}
+              statuses={props.statuses}
+              onSubmitted={props.onSubmitted}
+            />
           </div>
-        </SentContext.Provider>
+        </div>
       )}
     </Fold>
   )

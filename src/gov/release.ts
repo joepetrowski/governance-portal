@@ -25,6 +25,7 @@ import { blake2Hex, type CallNode, decodeCall, effects, hexOf, isCallTo, walk } 
 import { orNothing } from "../util"
 import { asMember, type MemberProxy } from "./proxy"
 import { type LocalRuntime, readVersion } from "./local"
+import { type PublicTrack, WHITELISTED_CALLER } from "./tracks"
 
 /**
  * The `opengov` WebAssembly module, once initialized. Passed in so that the browser and Node can
@@ -251,7 +252,7 @@ const hexArg = (node: CallNode, key: string) => hexOf((node.args as Record<strin
  * Throws unless the Fellowship referendum in `calls`, decoded on the live Collectives runtime,
  * whitelists the call with the given hash on the network's Asset Hub.
  */
-async function checkFellowshipCalls(
+export async function checkFellowshipCalls(
   calls: Opengov.ReferendumCalls,
   hash: string,
   network: Network,
@@ -301,13 +302,16 @@ async function checkFellowshipCalls(
 
 /**
  * Throws unless the public referendum in `calls`, decoded on the network's live Asset Hub,
- * submits on the Whitelisted Caller track a preimage that dispatches exactly `proposal` through
- * the whitelist, and the preimage to be noted is that same preimage.
+ * submits on the given track a preimage that dispatches exactly `proposal`, and the preimage to
+ * be noted is that same preimage. On a track that dispatches through the whitelist, as the
+ * Whitelisted Caller track does, the preimage is the whitelist's dispatch of `proposal`. On any
+ * other track it is `proposal` itself.
  */
 export async function checkPublicCalls(
   calls: Opengov.ReferendumCalls,
   proposal: Opengov.NetworkCall,
   network: Network,
+  track: PublicTrack = WHITELISTED_CALLER,
 ): Promise<void> {
   const chain = { id: NETWORKS[network].assetHub }
   const wrong = new Error(
@@ -316,13 +320,21 @@ export async function checkPublicCalls(
   )
   if (blake2Hex(fromHex(proposal.encoded)) !== proposal.hash) throw wrong
 
-  // The preimage: `Whitelist.dispatch_whitelisted_call_with_preimage(proposal)`.
   const preimage = fromHex(calls.public_preimage_bytes)
-  const dispatch = await decodeCall(chain, preimage)
+  if (track.whitelisted) {
+    // The preimage: `Whitelist.dispatch_whitelisted_call_with_preimage(proposal)`.
+    const dispatch = await decodeCall(chain, preimage)
+    if (
+      !isCallTo(dispatch, "Whitelist", "dispatch_whitelisted_call_with_preimage") ||
+      // The call is the only argument, so its encoding is everything after the two index bytes.
+      toHex(preimage.subarray(2)) !== proposal.encoded
+    )
+      throw wrong
+  } else if (toHex(preimage) !== proposal.encoded) {
+    // The preimage: `proposal`, which the referendum dispatches with the origin of its track.
+    throw wrong
+  }
   if (
-    !isCallTo(dispatch, "Whitelist", "dispatch_whitelisted_call_with_preimage") ||
-    // The call is the only argument, so its encoding is everything after the two index bytes.
-    toHex(preimage.subarray(2)) !== proposal.encoded ||
     blake2Hex(preimage) !== calls.public_preimage_hash ||
     preimage.length !== calls.public_preimage_len
   )
@@ -338,7 +350,7 @@ export async function checkPublicCalls(
   )
     throw wrong
 
-  // The submission: that preimage, on the Whitelisted Caller track, enacting after the delay.
+  // The submission: that preimage, with the origin of the track, enacting after the delay.
   const submit = await decodeCall(chain, fromHex(calls.public_referendum.encoded))
   const args = submit.args as
     | {
@@ -349,8 +361,8 @@ export async function checkPublicCalls(
     | undefined
   if (
     !isCallTo(submit, "Referenda", "submit") ||
-    args?.proposal_origin?.type !== "Origins" ||
-    args.proposal_origin.value?.type !== "WhitelistedCaller" ||
+    args?.proposal_origin?.type !== track.origin.type ||
+    args.proposal_origin.value?.type !== track.origin.value ||
     args.proposal?.type !== "Lookup" ||
     hexOf(args.proposal.value?.hash) !== calls.public_preimage_hash ||
     args.proposal.value?.len !== calls.public_preimage_len ||
@@ -583,7 +595,7 @@ export async function fellowshipSubmitAllTx(
  * The transaction that opens the public referendum, on the network's Asset Hub. It notes the
  * preimage in the same batch, unless the preimage is already on chain.
  */
-export async function publicSubmitTx(built: BuiltUpgrade) {
+export async function publicSubmitTx(built: Pick<BuiltUpgrade, "network" | "calls">) {
   const api = assetHubApi(built.network)
   const submit = await api.txFromCallData(fromHex(built.calls.public_referendum.encoded))
   // The preimage is on chain only if its bytes are; a request for it alone is not enough.

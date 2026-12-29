@@ -1,4 +1,4 @@
-// Stand-ins for the two functions of `src/chains.ts` that talk to a chain, so that the tests can
+// Stand-ins for the functions of `src/chains.ts` that decode on a chain, so that the tests can
 // decode calls without a network. They decode against the metadata bundled in `.papi/metadata`,
 // which is what the page itself uses for as long as the chains have not been upgraded past it.
 
@@ -33,6 +33,12 @@ export async function decodeCallData(chain: ChainId, bytes: Uint8Array): Promise
 /** A call encoded against the bundled metadata of `chain`, as `decodeCallData` reads it. */
 export function encodeCallData(chain: ChainId, call: Decoded): Uint8Array {
   return builder(chain).call.enc(call) as Uint8Array
+}
+
+/** Offline version of `reencodeCallData`. */
+export async function reencodeCallData(chain: ChainId, bytes: Uint8Array): Promise<Uint8Array> {
+  const { call } = builder(chain)
+  return call.enc(call.dec(bytes)) as Uint8Array
 }
 
 /** Offline version of `isRuntimeCall`. */
