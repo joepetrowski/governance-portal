@@ -8,6 +8,7 @@ import { flowActive, useFlow } from "./flows"
 import { FlowStatus } from "./FlowStatus"
 import { OpenReferendum } from "./OpenReferendum"
 import { loadOpengov } from "./opengov"
+import { fellowshipFlowKey, whitelistKey } from "./submit"
 
 /**
  * Opens the Fellowship referendum that whitelists the call of a public referendum which has none,
@@ -25,8 +26,11 @@ export function WhitelistButton(props: {
   const wallet = useWallet()
   const { actor } = useFellowship()
   const call = proposal.whitelist?.call
-  // The wizard opens the same referendum under the same key, so the two do not open it twice.
-  const flowKey = proposal.whitelist ? `fellowship:${proposal.whitelist.hash}` : ""
+  // The panels that propose open the same referendum under the same key, so that it is not
+  // opened twice.
+  const flowKey = proposal.whitelist
+    ? fellowshipFlowKey(whitelistKey(proposal.network, proposal.whitelist.hash))
+    : ""
   const flow = useFlow(flowKey)
   // A submission that is under way is followed whatever else has changed.
   if (flowActive(flow) && flow) return <FlowStatus flow={flow} />

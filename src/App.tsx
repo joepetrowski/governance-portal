@@ -11,6 +11,7 @@ import { FlowPanel } from "./ui/FlowStatus"
 import { MemberBar } from "./ui/MemberBar"
 import { ProposalCard } from "./ui/ProposalCard"
 import { ReleaseWizard } from "./ui/ReleaseWizard"
+import { SentProvider } from "./ui/SubmitStep"
 import { choice } from "./ui/tx"
 import { UpgradePanel } from "./ui/UpgradePanel"
 import { WalletButton } from "./ui/WalletButton"
@@ -183,7 +184,9 @@ export default function App() {
               <FlowPanel />
 
               {snapshot && (
-                <ReleaseWizard snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
+                <SentProvider>
+                  <ReleaseWizard snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
+                </SentProvider>
               )}
 
               {snapshot && (
