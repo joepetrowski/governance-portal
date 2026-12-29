@@ -43,6 +43,11 @@ The portal:
   [`opengov`](https://github.com/joepetrowski/opengov-cli). Runtimes that are in no release, such
   as a fix that should not be public before it is enacted, can be given as local files, which are
   read in the browser and not uploaded, or as hashes. A link to share carries the hashes.
+- Builds the referendum for any other call on the Root, Whitelisted Caller, or Staking Admin
+  track. The call is built elsewhere, such as in the PAPI console or Polkadot-JS Apps, and given
+  as its encoded call data. The portal shows it decoded before anything is signed. On the
+  Whitelisted Caller track, the Fellowship referendum that whitelists the call is built as well.
+  A link to share carries the call.
 - Creates referenda, and gives a link to share for those that a user cannot create (e.g., if they
   are not a Fellow of sufficient rank).
 - Decodes proposals across all chains to show what each one does.
@@ -61,13 +66,14 @@ The portal presents a unified view of the network, exposing details like specifi
 when pertinent to evaluating a proposal.
 
 The page has two columns once a wallet is connected. One is about the network: the release wizard,
-approved upgrades, and the referenda. The other is about the accounts of the wallet: Fellowship
-membership and account cleanup. It stays in view while the referenda scroll. A window narrower than
-1,280 pixels has one column, with the accounts above the network. There, the panels of the accounts
-are folded to a line each that says what needs attention, so that the referenda stay near the top.
+the panel for proposing a call, approved upgrades, and the referenda. The other is about the
+accounts of the wallet: Fellowship membership and account cleanup. It stays in view while the
+referenda scroll. A window narrower than 1,280 pixels has one column, with the accounts above the
+network. There, the panels of the accounts are folded to a line each that says what needs
+attention, so that the referenda stay near the top.
 The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The
-release wizard is folded at any width, unless a link opened it. A submission that is under way
-is listed under "Your submissions" while its panel is folded.
+release wizard and the panel for proposing a call are folded at any width, unless a link opened
+them. A submission that is under way is listed under "Your submissions" while its panel is folded.
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
@@ -92,6 +98,12 @@ Runtimes that are in no release are checked less. A local runtime file is hashed
 and its chain and version are read from the runtime itself, but nothing tells whether it is the
 build that it should be. A runtime given by its hash alone, pasted or in a shared link, is not
 checked at all, and the page says so.
+
+A call that is proposed as given is not judged. The portal checks that it is exactly one call of
+the live Asset Hub runtime, and that the referendum dispatches that call on the chosen track. A
+call with bytes after its end is refused: The chain would pass over them, and voters would not see
+them. Whether the call does what its proposer intends, and whether it accepts the origin of the
+track, is for the proposer to check.
 
 The portal is not a discussion forum. It follows active referenda, and keeps one that has ended in
 view for 24 hours, or for as long as someone holds a link to it. Discussion happens on Subsquare.

@@ -25,7 +25,10 @@ import { type Submittable, type TxState, watchTx } from "./tx"
 export interface Flow {
   /** What is being opened, the same for every control that can open it. */
   key: string
-  /** What is being opened, in words, for when the control that started it is gone. */
+  /**
+   * What is being opened, in words, for when the control that started it is gone. Backticks mark
+   * code.
+   */
   title: string
   /** Whether the submission is being built. */
   building: boolean

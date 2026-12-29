@@ -10,6 +10,7 @@ import { ActingFor } from "./ui/ActingFor"
 import { FlowPanel } from "./ui/FlowStatus"
 import { MemberBar } from "./ui/MemberBar"
 import { ProposalCard } from "./ui/ProposalCard"
+import { ProposeCall } from "./ui/ProposeCall"
 import { ReleaseWizard } from "./ui/ReleaseWizard"
 import { SentProvider } from "./ui/SubmitStep"
 import { choice } from "./ui/tx"
@@ -28,9 +29,10 @@ import { useWallet } from "./wallet"
 
 /**
  * The page: header with the wallet and whom it acts for in the Fellowship, and below it two
- * columns. One is about the network: the release wizard, approved upgrades, and the open
- * proposals. The other is about the accounts of the wallet: the standing of that member, and
- * pending cleanup. In a window that is too narrow for both, the accounts are above the network.
+ * columns. One is about the network: the release wizard, the panel for proposing a call, approved
+ * upgrades, and the open proposals. The other is about the accounts of the wallet: the standing of
+ * that member, and pending cleanup. In a window that is too narrow for both, the accounts are
+ * above the network.
  */
 export default function App() {
   const { snapshot, error, refresh } = useSnapshot()
@@ -186,6 +188,7 @@ export default function App() {
               {snapshot && (
                 <SentProvider>
                   <ReleaseWizard snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
+                  <ProposeCall snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
                 </SentProvider>
               )}
 
