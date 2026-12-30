@@ -8,8 +8,15 @@ vi.mock("../src/chains", async (original) => ({
 }))
 
 const { decodeCall } = await import("../src/gov/decode")
-const { effectsBesidesWhitelist, fellowshipMinRank, makeProposal, parseAnchor } =
-  await import("../src/gov/load")
+const {
+  chainInTitle,
+  describeCall,
+  effectsBesidesWhitelist,
+  fellowshipMinRank,
+  makeProposal,
+  parseAnchor,
+  whitelistTitle,
+} = await import("../src/gov/load")
 const { parseReleaseHashes, upgradeVersion } = await import("../src/gov/versions")
 
 const proposalOf = async (hex: string, chain: "assetHub" | "kusamaAssetHub" = "assetHub") => {
@@ -22,7 +29,7 @@ const proposalOf = async (hex: string, chain: "assetHub" | "kusamaAssetHub" = "a
 describe("proposal titles", () => {
   it("names a plain upgrade by its chains", async () => {
     const proposal = await proposalOf(fixtures.polkadotOpen1973)
-    expect(proposal.title).toBe("Runtime upgrade of 7 chains")
+    expect(proposal.title).toBe("Runtime Upgrade of 7 Chains")
     expect(proposal.kind).toBe("upgrade")
     expect(proposal.otherEffects).toBe(0)
     expect(proposal.upgrades).toHaveLength(7)
@@ -31,7 +38,7 @@ describe("proposal titles", () => {
 
   it("says so when an upgrade does something else as well", async () => {
     const proposal = await proposalOf(fixtures.craftedUpgradeWithTransfer)
-    expect(proposal.title).toBe("Runtime upgrade of Asset Hub and 1 other call")
+    expect(proposal.title).toBe("Runtime Upgrade of Asset Hub and 1 Other Call")
     expect(proposal.otherEffects).toBe(1)
   })
 
@@ -45,11 +52,35 @@ describe("proposal titles", () => {
   it("names other proposals by what they do and where", async () => {
     const proposal = await proposalOf(fixtures.polkadotOpen1972)
     expect(proposal.title).toBe(
-      "`Staking.set_validator_count`, `Dap.set_budget_allocation`, and 2 more on Asset Hub and " +
+      "`Staking.set_validator_count`, `Dap.set_budget_allocation`, and 2 More on Asset Hub and " +
         "Relay Chain",
     )
     const xcm = await proposalOf(fixtures.craftedXcmWithAppendix)
     expect(xcm.title).toBe("`System.remark` and XCM `DepositAsset` on Relay Chain")
+  })
+})
+
+describe("titles", () => {
+  it("are in title case, with the names of chains as they are", () => {
+    expect(chainInTitle("Asset Hub")).toBe("Asset Hub")
+    expect(chainInTitle("Kusama Asset Hub")).toBe("Kusama Asset Hub")
+    expect(chainInTitle("Polkadot parachain 2000")).toBe("Polkadot Parachain 2000")
+    expect(chainInTitle("an unrecognized location")).toBe("an Unrecognized Location")
+    expect(chainInTitle("a chain of Ethereum")).toBe("a Chain of Ethereum")
+    // A word with a capital or a digit in it is a name, and stays as it is.
+    expect(chainInTitle("a chain of byGenesis 0xab")).toBe("a Chain of byGenesis 0xab")
+    expect(whitelistTitle({ id: "assetHub" })).toBe("Whitelist a Call on Asset Hub")
+    expect(whitelistTitle({ external: "Kusama parachain 3000" })).toBe(
+      "Whitelist a Call on Kusama Parachain 3000",
+    )
+    expect(describeCall(null)).toBe("Proposal Not Available")
+  })
+
+  it("name a call that could not be decoded by where it is", async () => {
+    const undecoded = await decodeCall({ external: "Polkadot parachain 2000" }, new Uint8Array(1))
+    expect(describeCall(undecoded)).toBe("Undecoded Call")
+    const tree = await decodeCall({ id: "assetHub" }, fromHex(fixtures.craftedTransfer))
+    expect(describeCall({ ...tree, children: [undecoded] })).toBe("Call on Polkadot Parachain 2000")
   })
 })
 

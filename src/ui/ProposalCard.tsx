@@ -148,12 +148,12 @@ export function ProposalCard(props: Props) {
   const anchor = proposalAnchor(proposal)
   const release = upgradeVersion(proposal, props.releaseHashes)
   const count = new Set(proposal.upgrades.map((u) => u.chain)).size
-  const subject = count === 1 ? short(proposal.upgrades[0]?.chain ?? "") : `${count} chains`
+  const subject = count === 1 ? short(proposal.upgrades[0]?.chain ?? "") : `${count} Chains`
   const title = !release
     ? proposal.title
     : release.whole
-      ? `System upgrade to version ${release.version}`
-      : `Runtime upgrade of ${subject} to version ${release.version}`
+      ? `System Upgrade to Version ${release.version}`
+      : `Runtime Upgrade of ${subject} to Version ${release.version}`
   return (
     <article
       id={anchor}

@@ -91,7 +91,7 @@ them. A submission that is under way is listed under "Your submissions" while it
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
-release and displays "System upgrade to version 2.6.0". When it cannot confidently express this, it
+release and displays "System Upgrade to Version 2.6.0". When it cannot confidently express this, it
 defaults to plainly stating a proposal's calls.
 
 The portal is a static site and keeps nothing about its users outside their browsers. A visitor's

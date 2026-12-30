@@ -32,6 +32,7 @@ import {
   hexOf,
   type CallNode,
   chainLabel,
+  type ChainRef,
   decodeCall,
   effects,
   isCallTo,
@@ -122,7 +123,7 @@ export interface Proposal {
   id: string
   /** The network the proposal acts on, which a Fellowship referendum reaches over the bridge. */
   network: Network
-  /** What the proposal does, in a line. Backticks mark code. */
+  /** What the proposal does, in a line, in title case. Backticks mark code. */
   title: string
   /** An upgrade, another whitelisted call, or anything else. */
   kind: "upgrade" | "whitelist" | "other"
@@ -904,22 +905,45 @@ function upgradesIn(call: CallNode | null): Upgrade[] {
 /** How a node is named in a title. Backticks mark code, which the interface shows preformatted. */
 const nameOf = (n: CallNode) => (n.xcm ? `XCM \`${n.name}\`` : `\`${n.pallet}.${n.name}\``)
 
+/** Words that stay in lower case within a title. */
+const SMALL_WORDS = new Set(["a", "an", "and", "of", "on", "the", "to"])
+
+/**
+ * The label of a chain as it stands within a title, which is in title case: "Polkadot Parachain
+ * 2000" for "Polkadot parachain 2000". Only words that are all in lower case are capitalized, and
+ * not the small ones, so that names and numbers stay as they are.
+ */
+export const chainInTitle = (label: string): string =>
+  label
+    .split(" ")
+    .map((word) =>
+      /^[a-z]+$/.test(word) && !SMALL_WORDS.has(word)
+        ? word.charAt(0).toUpperCase() + word.slice(1)
+        : word,
+    )
+    .join(" ")
+
+/** The title of a Fellowship referendum that whitelists a call on a chain. */
+export const whitelistTitle = (on: ChainRef): string =>
+  `Whitelist a Call on ${chainInTitle(chainLabel(on))}`
+
 /**
  * What a call does, by the names of the calls that it leads to and their chains, as in
- * "`Treasury.spend` on Asset Hub". Code is marked with backticks.
+ * "`Treasury.spend` on Asset Hub". It is a title, so it is in title case. Code is marked with
+ * backticks and keeps its own case.
  */
 export function describeCall(call: CallNode | null): string {
-  if (!call) return "Proposal not available"
-  if (call.undecoded) return "Undecoded call"
+  if (!call) return "Proposal Not Available"
+  if (call.undecoded) return "Undecoded Call"
   const leaves = effects(call).filter((n) => !n.undecoded)
   if (leaves.length === 0) {
     const undecoded = [...walk(call)].filter((n) => n.undecoded)
-    const targets = [...new Set(undecoded.map((n) => chainLabel(n.chain)))]
+    const targets = [...new Set(undecoded.map((n) => chainInTitle(chainLabel(n.chain))))]
     return `Call on ${formatList(targets)}`
   }
   const names = [...new Set(leaves.map(nameOf))]
-  const where = [...new Set(leaves.map((n) => chainLabel(n.chain)))]
-  const what = names.length > 2 ? [...names.slice(0, 2), `${names.length - 2} more`] : names
+  const where = [...new Set(leaves.map((n) => chainInTitle(chainLabel(n.chain))))]
+  const what = names.length > 2 ? [...names.slice(0, 2), `${names.length - 2} More`] : names
   return `${formatList(what)} on ${formatList(where)}`
 }
 
@@ -958,11 +982,11 @@ export function makeProposal(parts: {
     upgrades.length > 0 && parts.call
       ? effects(parts.call).filter((n) => !isUpgrade(n) && !n.undecoded).length
       : 0
-  const others = otherEffects === 1 ? "1 other call" : `${otherEffects} other calls`
+  const others = otherEffects === 1 ? "1 Other Call" : `${otherEffects} Other Calls`
+  const upgraded = chains.length === 1 ? chainInTitle(chains[0] ?? "") : `${chains.length} Chains`
   const title =
     upgrades.length > 0
-      ? `Runtime upgrade of ${chains.length === 1 ? chains[0] : `${chains.length} chains`}` +
-        (otherEffects > 0 ? ` and ${others}` : "")
+      ? `Runtime Upgrade of ${upgraded}` + (otherEffects > 0 ? ` and ${others}` : "")
       : (parts.fallbackTitle ?? describeCall(parts.call))
   return {
     id: [
@@ -1127,7 +1151,7 @@ export async function loadSnapshot(
         fellowship: stage,
         whitelist: request ? { hash: request.hash, whitelisted } : undefined,
         call: stage.call,
-        fallbackTitle: request ? `Whitelist a call on ${chainLabel(request.on)}` : undefined,
+        fallbackTitle: request ? whitelistTitle(request.on) : undefined,
       }),
     )
   }

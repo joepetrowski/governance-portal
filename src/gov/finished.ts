@@ -4,7 +4,6 @@
 
 import { assetHubApi, collectivesApi, getClient, type Network } from "../chains"
 import { orNothing } from "../util"
-import { chainLabel } from "./decode"
 import { ALL_GROUPS } from "./groups"
 import {
   blockMsOf,
@@ -22,6 +21,7 @@ import {
   stageAnchor,
   whitelistDispatch,
   whitelistRequests,
+  whitelistTitle,
 } from "./load"
 
 /** How long a finished proposal stays on the page, in milliseconds. */
@@ -94,7 +94,7 @@ export function finishedProposals(stages: Stage[], whitelisters: Map<string, Sta
         network: request?.network ?? foreignNetwork(stage.call) ?? "polkadot",
         endedFellowship: stage,
         call: stage.call,
-        fallbackTitle: request ? `Whitelist a call on ${chainLabel(request.on)}` : undefined,
+        fallbackTitle: request ? whitelistTitle(request.on) : undefined,
       }),
     )
   }

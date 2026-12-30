@@ -189,7 +189,7 @@ describe("proposalCalls", () => {
     expect(built.proposal.encoded).toBe(`0x${fixtures.polkadotOpen1972.slice(6)}`)
     expect(built.calls.public_preimage_bytes).toBe(fixtures.polkadotOpen1972)
     expect(makeProposal({ network: "polkadot", call: built.tree }).title).toBe(
-      "`Staking.set_validator_count`, `Dap.set_budget_allocation`, and 2 more on Asset Hub and " +
+      "`Staking.set_validator_count`, `Dap.set_budget_allocation`, and 2 More on Asset Hub and " +
         "Relay Chain",
     )
   })

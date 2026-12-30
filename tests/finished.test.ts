@@ -215,7 +215,7 @@ describe("finishedProposals", () => {
     )
     expect(proposals).toHaveLength(1)
     const [proposal] = proposals
-    expect(proposal.title).toBe("Runtime upgrade of 7 chains")
+    expect(proposal.title).toBe("Runtime Upgrade of 7 Chains")
     expect(proposal.endedFellowship).toBe(fellowshipStage)
     expect(isFinished(proposal)).toBe(true)
     // The card answers to either referendum, and is named for the public one.
