@@ -10,7 +10,7 @@
 import type * as Opengov from "opengov"
 import { fromHex, toHex } from "polkadot-api/utils"
 import { CHAINS, type Network, NETWORKS, reencodeCallData } from "../chains"
-import { blake2Hex, type CallNode, chainLabel, decodeCall } from "./decode"
+import { blake2Hex, type CallNode, chainLabel, decodeCall, treeText } from "./decode"
 import type { Proposal } from "./load"
 import {
   checkFellowshipCalls,
@@ -105,12 +105,6 @@ export async function proposalCalls(
   await checkPublicCalls(calls, proposal, network, track)
   return { network, track, proposal, tree, calls }
 }
-
-/** A decoded call as text, by which two decodings are told apart. */
-const treeText = (tree: CallNode): string =>
-  JSON.stringify(tree, (_, value) =>
-    typeof value === "bigint" ? `${value}n` : value instanceof Uint8Array ? toHex(value) : value,
-  )
 
 /**
  * Throws unless a proposal that was built earlier would be built the same now: The call decodes

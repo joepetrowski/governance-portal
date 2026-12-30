@@ -61,6 +61,12 @@ export const hexOf = (value: unknown): string =>
 /** BLAKE2b-256 hash of the bytes, as hex with a `0x` prefix. */
 export const blake2Hex = (bytes: Uint8Array) => toHex(Blake2256(bytes))
 
+/** A decoded call as text, by which two decodings are told apart. */
+export const treeText = (tree: CallNode): string =>
+  JSON.stringify(tree, (_, value) =>
+    typeof value === "bigint" ? `${value}n` : value instanceof Uint8Array ? toHex(value) : value,
+  )
+
 type Tagged = { type: string; value?: unknown }
 const isTagged = (v: unknown): v is Tagged =>
   typeof v === "object" && v !== null && typeof (v as Tagged).type === "string"

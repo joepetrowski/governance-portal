@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import * as lib from "opengov"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import type { ChainId } from "../src/chains"
 
 /** What the mocked chains answer, and what was asked of them. */
 const live = vi.hoisted(() => ({
@@ -14,6 +15,8 @@ const live = vi.hoisted(() => ({
   submitted: [] as unknown[],
   /** The upgrade that each chain has authorized, if any. */
   authorized: {} as Record<string, { code_hash: string; check_version: boolean }>,
+  /** The chains that cannot be reached, so that nothing decodes on them. */
+  unreachable: new Set<string>(),
   /** The tracks of the Asset Hub's referenda, as the `Tracks` constant gives them. */
   tracks: [] as [number, { name: string; min_enactment_period: number }][],
 }))
@@ -21,6 +24,10 @@ const live = vi.hoisted(() => ({
 vi.mock("../src/chains", async (original) => ({
   ...(await original<typeof import("../src/chains")>()),
   ...(await import("./offline")),
+  decodeCallData: async (chain: ChainId, bytes: Uint8Array) => {
+    if (live.unreachable.has(chain)) throw new Error("Not reached")
+    return (await import("./offline")).decodeCallData(chain, bytes)
+  },
   // What building, planning, and applying read from the live chains, besides decoding.
   assetHubApi: () => ({
     constants: {
@@ -72,7 +79,8 @@ const {
   readRuntimeFile,
   readRuntimeFiles,
 } = await import("../src/gov/local")
-const { buildUpgrade, planLocal, submissionTerms } = await import("../src/gov/release")
+const { buildUpgrade, planLocal, recheckUpgrade, submissionTerms } =
+  await import("../src/gov/release")
 const { PUBLIC_TRACKS } = await import("../src/gov/tracks")
 const { applyFile, loadChainUpgrades } = await import("../src/gov/apply")
 const { blake2Hex } = await import("../src/gov/decode")
@@ -91,6 +99,7 @@ beforeEach(() => {
   live.versionReads = []
   live.submitted = []
   live.authorized = {}
+  live.unreachable = new Set()
   // The chain pads a track's name with null bytes to a fixed length.
   live.tracks = [[1, { name: "whitelisted_caller\0\0\0\0\0\0\0", min_enactment_period: 100 }]]
 })
@@ -578,6 +587,80 @@ describe("buildUpgrade from local runtimes", () => {
       buildUpgrade(lib, { kind: "hashes" }, "polkadot", [fromRelease], noDownloads),
     ).rejects.toThrow("A runtime of a release was offered without the release.")
     expect(noDownloads).not.toHaveBeenCalled()
+  })
+})
+
+describe("recheckUpgrade", () => {
+  const noDownloads = async (): Promise<Uint8Array> => {
+    throw new Error("Local runtimes are not downloaded")
+  }
+  const build = (hash: string) =>
+    buildUpgrade(lib, { kind: "hashes" }, "polkadot", [localPlan("relay", hash)], noDownloads)
+  const stale = "no longer decodes to what this page shows"
+  const unchecked = "could not be checked again against the live runtimes. A chain could not be"
+
+  it("accepts an upgrade that would be built the same now", async () => {
+    await expect(recheckUpgrade(lib, await build(HASH_A))).resolves.toBeUndefined()
+    const two = await buildUpgrade(
+      lib,
+      { kind: "hashes" },
+      "polkadot",
+      [localPlan("people", HASH_B), localPlan("relay", HASH_A)],
+      noDownloads,
+    )
+    await expect(recheckUpgrade(lib, two)).resolves.toBeUndefined()
+    // Kusama's call is whitelisted by the Polkadot Fellowship, over the bridge.
+    const kusama = await buildUpgrade(
+      lib,
+      { kind: "hashes" },
+      "kusama",
+      [localPlan("kusama", HASH_A)],
+      noDownloads,
+    )
+    await expect(recheckUpgrade(lib, kusama)).resolves.toBeUndefined()
+  })
+
+  it("refuses one whose call decodes to something else now", async () => {
+    const built = await build(HASH_A)
+    // As if the page showed what the bytes meant under an earlier runtime.
+    const renamed = { ...built.tree, name: "remark" }
+    await expect(recheckUpgrade(lib, { ...built, tree: renamed })).rejects.toThrow(stale)
+    const other = await build(HASH_B)
+    await expect(recheckUpgrade(lib, { ...built, tree: other.tree })).rejects.toThrow(stale)
+  })
+
+  it("refuses one whose call or referenda would be built otherwise now", async () => {
+    const built = await build(HASH_A)
+    const other = await build(HASH_B)
+    await expect(recheckUpgrade(lib, { ...built, calls: other.calls })).rejects.toThrow(stale)
+    await expect(recheckUpgrade(lib, { ...built, proposal: other.proposal })).rejects.toThrow(stale)
+    // The hashes that the page lists are what the upgrade is rebuilt from.
+    await expect(recheckUpgrade(lib, { ...built, runtimes: other.runtimes })).rejects.toThrow(stale)
+  })
+
+  it("refuses one whose referenda no longer pass the checks", async () => {
+    const built = await build(HASH_A)
+    const other = await build(HASH_B)
+    // As if the library built referenda for another call than the one it is given.
+    const wrong = { ...lib, referendum_calls: () => other.calls } as typeof lib
+    const failed = await recheckUpgrade(wrong, built).catch((error: Error) => error)
+    expect(failed).toMatchObject({ message: expect.stringContaining(unchecked) })
+    expect((failed as Error).cause).toMatchObject({
+      message: "The generated Fellowship referendum does not whitelist the proposal.",
+    })
+    // As if it built the call for other runtimes than the ones it is given.
+    const others = { ...lib, build_upgrade: () => other.proposal } as typeof lib
+    await expect(recheckUpgrade(others, built)).rejects.toThrow(unchecked)
+  })
+
+  it("refuses when a chain cannot be reached, and says so", async () => {
+    const built = await build(HASH_A)
+    for (const chain of ["relay", "assetHub", "collectives"]) {
+      live.unreachable = new Set([chain])
+      await expect(recheckUpgrade(lib, built), chain).rejects.toThrow(unchecked)
+    }
+    live.unreachable = new Set()
+    await expect(recheckUpgrade(lib, built)).resolves.toBeUndefined()
   })
 })
 

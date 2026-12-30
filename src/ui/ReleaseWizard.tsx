@@ -21,6 +21,7 @@ import {
   planLocal,
   planRelease,
   publicSubmitTx,
+  recheckUpgrade,
   type UpgradeSource,
 } from "../gov/release"
 import {
@@ -85,6 +86,15 @@ function shareLink(built: BuiltUpgrade): string {
 const existingFor = (built: BuiltUpgrade, proposals: Proposal[]) =>
   existingProposal({ ...built, track: WHITELISTED_CALLER }, proposals)
 
+/**
+ * A page can stay open across a runtime upgrade, so what is shown is checked against the runtimes
+ * once more when a transaction is made from it.
+ */
+const rechecked = async (...builts: BuiltUpgrade[]) => {
+  const lib = await loadOpengov()
+  await Promise.all(builts.map((built) => recheckUpgrade(lib, built)))
+}
+
 /** How the call of a built upgrade is named among the whitelisted calls. See `whitelistKey`. */
 const keyOf = (built: BuiltUpgrade) => whitelistKey(built.network, built.proposal.hash)
 
@@ -140,7 +150,9 @@ function AllFellowship(props: {
       proxy={proxy}
       blocked={blocks.find((b) => b !== null) ?? null}
       whitelists={props.builts.map(keyOf)}
-      makeTx={() => fellowshipSubmitAllTx(props.builts, proxy)}
+      makeTx={() =>
+        rechecked(...props.builts).then(() => fellowshipSubmitAllTx(props.builts, proxy))
+      }
       onSubmitted={props.onSubmitted}
     />
   )
@@ -212,7 +224,7 @@ function Result(props: {
           proxy={proxy}
           blocked={fellowshipBlocked}
           whitelists={[keyOf(built)]}
-          makeTx={() => fellowshipSubmitTx(built, proxy)}
+          makeTx={() => rechecked(built).then(() => fellowshipSubmitTx(built, proxy))}
           onSubmitted={props.onSubmitted}
         />
         <SubmitStep
@@ -228,7 +240,7 @@ function Result(props: {
           reserves={built.submissionDeposit}
           status={status}
           blocked={publicBlocked}
-          makeTx={() => publicSubmitTx(built)}
+          makeTx={() => rechecked(built).then(() => publicSubmitTx(built))}
           onSubmitted={props.onSubmitted}
         />
       </div>

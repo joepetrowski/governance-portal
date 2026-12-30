@@ -29,6 +29,7 @@ import {
   effects,
   hexOf,
   isCallTo,
+  treeText,
   walk,
 } from "./decode"
 import { orNothing } from "../util"
@@ -311,7 +312,9 @@ export async function checkFellowshipCalls(
   )
   // What the Fellowship votes on is inside the submission: inline, or as the preimage noted with
   // it.
-  const bounded = (submit.args as { proposal?: { type: string; value: unknown } }).proposal
+  // A call that could not be decoded, as when Collectives cannot be reached, has no arguments.
+  const bounded = (submit.args as { proposal?: { type: string; value: unknown } } | undefined)
+    ?.proposal
   let voted: Uint8Array | null = null
   if (bounded?.type === "Inline" && bounded.value instanceof Uint8Array) {
     // Nothing needs to be noted for an inline proposal, and a preimage would be signed along
@@ -455,7 +458,6 @@ export async function buildUpgrade(
   fetchAsset: FetchAsset,
   onProgress: (done: number, total: number) => void = () => {},
 ): Promise<BuiltUpgrade> {
-  const assetHub = NETWORKS[network].assetHub
   const plans = [...selection].sort(
     (a, b) => CHAIN_IDS.indexOf(a.chain) - CHAIN_IDS.indexOf(b.chain),
   )
@@ -519,7 +521,27 @@ export async function buildUpgrade(
       return { chain, codeHash }
     }),
   )
+  return {
+    ...(await upgradeCalls(lib, network, runtimes)),
+    ...(await submissionTerms(network, WHITELISTED_CALLER)),
+    network,
+    source: source.kind,
+    tag: source.kind === "release" ? source.release.tag : null,
+    runtimes,
+  }
+}
 
+/**
+ * The call that authorizes runtimes on the chains of a network, by their hashes, and its
+ * referenda. Throws unless the result, decoded against the live runtimes, is exactly the intended
+ * upgrade.
+ */
+async function upgradeCalls(
+  lib: OpengovLib,
+  network: Network,
+  runtimes: BuiltUpgrade["runtimes"],
+): Promise<Pick<BuiltUpgrade, "proposal" | "tree" | "calls">> {
+  const assetHub = NETWORKS[network].assetHub
   const proposal = lib.build_upgrade({
     relay: network,
     runtimes: runtimes.map((r) => ({ network: CHAINS[r.chain].runtime, code_hash: r.codeHash })),
@@ -558,16 +580,42 @@ export async function buildUpgrade(
   // Check 3: the public referendum dispatches this proposal, on the Whitelisted Caller track.
   await checkPublicCalls(calls, proposal, network)
 
-  return {
-    ...(await submissionTerms(network, WHITELISTED_CALLER)),
-    network,
-    source: source.kind,
-    tag: source.kind === "release" ? source.release.tag : null,
-    runtimes,
-    proposal,
-    tree,
-    calls,
-  }
+  return { proposal, tree, calls }
+}
+
+/**
+ * Throws unless an upgrade that was built earlier would be built the same now from the hashes of
+ * its runtimes: The call and its referenda are what they were, decode to what they did, and are
+ * exactly the intended upgrade on the runtimes as they are now. To be run before a transaction is
+ * made from the upgrade, since a page can stay open across a runtime upgrade, after which what it
+ * shows may no longer be what the bytes do.
+ *
+ * Nothing is downloaded again, and neither the versions of the runtimes nor what `submissionTerms`
+ * gave are read again.
+ */
+export async function recheckUpgrade(
+  lib: OpengovLib,
+  built: Pick<BuiltUpgrade, "network" | "runtimes" | "proposal" | "tree" | "calls">,
+): Promise<void> {
+  const fresh = await upgradeCalls(lib, built.network, built.runtimes).catch((cause) => {
+    // A chain that cannot be reached fails the checks as a call that decodes otherwise does, so
+    // the message leaves both open.
+    throw new Error(
+      "The upgrade could not be checked again against the live runtimes. A chain could not be " +
+        "reached, or a runtime was upgraded since the upgrade was built. Try again, or build it " +
+        "again.",
+      { cause },
+    )
+  })
+  if (
+    JSON.stringify(fresh.proposal) !== JSON.stringify(built.proposal) ||
+    JSON.stringify(fresh.calls) !== JSON.stringify(built.calls) ||
+    treeText(fresh.tree) !== treeText(built.tree)
+  )
+    throw new Error(
+      "The upgrade no longer decodes to what this page shows. A runtime may have been upgraded " +
+        "since it was built. Build it again.",
+    )
 }
 
 /**
