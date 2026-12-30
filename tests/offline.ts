@@ -25,9 +25,15 @@ const builder = (chain: ChainId) => {
   return found
 }
 
-/** Offline version of `decodeCallData`. */
+/**
+ * The codec of the calls of `chain`, which is the one that the client decodes with. It reads from
+ * the start of the buffer that it is given a view of, whatever part of the buffer the view covers.
+ */
+export const callCodec = (chain: ChainId) => builder(chain).call
+
+/** Offline version of `decodeCallData`. As that one does, it decodes a copy of the bytes. */
 export async function decodeCallData(chain: ChainId, bytes: Uint8Array): Promise<Decoded> {
-  return builder(chain).call.dec(bytes) as Decoded
+  return callCodec(chain).dec(new Uint8Array(bytes)) as Decoded
 }
 
 /** A call encoded against the bundled metadata of `chain`, as `decodeCallData` reads it. */
@@ -35,10 +41,10 @@ export function encodeCallData(chain: ChainId, call: Decoded): Uint8Array {
   return builder(chain).call.enc(call) as Uint8Array
 }
 
-/** Offline version of `reencodeCallData`. */
+/** Offline version of `reencodeCallData`. As that one does, it decodes a copy of the bytes. */
 export async function reencodeCallData(chain: ChainId, bytes: Uint8Array): Promise<Uint8Array> {
-  const { call } = builder(chain)
-  return call.enc(call.dec(bytes)) as Uint8Array
+  const call = callCodec(chain)
+  return call.enc(call.dec(new Uint8Array(bytes))) as Uint8Array
 }
 
 /** Offline version of `isRuntimeCall`. */

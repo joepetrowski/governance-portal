@@ -473,13 +473,22 @@ export const collectivesApi = () => getClient("collectives").getTypedApi(collect
 const withTimeout = <T>(promise: Promise<T>, chainName: string): Promise<T> =>
   orReject(promise, DECODE_TIMEOUT_MS, `Timed out connecting to ${chainName}`)
 
+/**
+ * The decoder reads from the start of the buffer that it is given a view of, whatever part of the
+ * buffer the view covers, as `bytes.subarray(2)` is a view of a part. A copy has a buffer of its
+ * own, so that the bytes that are decoded are the ones that were given.
+ *
+ * The copy is not made with `slice`, which for a `Buffer` of Node gives another view.
+ */
+const ownBuffer = (bytes: Uint8Array): Uint8Array => new Uint8Array(bytes)
+
 /** Decode SCALE-encoded call data against a chain's live runtime. */
 export async function decodeCallData(
   chain: ChainId,
   bytes: Uint8Array,
 ): Promise<{ type: string; value: { type: string; value: unknown } }> {
   const api = getClient(chain).getTypedApi(DESCRIPTORS[chain])
-  const tx = await withTimeout(api.txFromCallData(bytes), CHAINS[chain].name)
+  const tx = await withTimeout(api.txFromCallData(ownBuffer(bytes)), CHAINS[chain].name)
   return tx.decodedCall as { type: string; value: { type: string; value: unknown } }
 }
 
@@ -492,7 +501,7 @@ export async function decodeCallData(
  */
 export async function reencodeCallData(chain: ChainId, bytes: Uint8Array): Promise<Uint8Array> {
   const api = getClient(chain).getUnsafeApi()
-  const tx = await withTimeout(api.txFromCallData(bytes), CHAINS[chain].name)
+  const tx = await withTimeout(api.txFromCallData(ownBuffer(bytes)), CHAINS[chain].name)
   return withTimeout(tx.getEncodedData(), CHAINS[chain].name)
 }
 
