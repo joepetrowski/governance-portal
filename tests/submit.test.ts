@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { FellowshipActor } from "../src/actor"
+import { DEFAULT_GROUPS } from "../src/gov/groups"
 import type { Proposal, Snapshot } from "../src/gov/load"
 import { PUBLIC_TRACKS, WHITELISTED_CALLER } from "../src/gov/tracks"
 import type { AccountStatus } from "../src/gov/votes"
@@ -21,6 +22,9 @@ const snapshot = (changes: Partial<Snapshot> = {}): Snapshot => ({
   ended: [],
   unreachable: [],
   pending: [],
+  groups: DEFAULT_GROUPS,
+  linked: null,
+  tracks: [],
   loadedAt: 0,
   ...changes,
 })

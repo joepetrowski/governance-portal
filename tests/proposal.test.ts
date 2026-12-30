@@ -118,6 +118,8 @@ describe("fellowshipMinRank", () => {
     expect(fellowshipMinRank(13)).toBe(5)
     expect(fellowshipMinRank(23)).toBe(5)
     expect(fellowshipMinRank(32)).toBe(4)
+    // The kill switch tracks of runtime 2.8.0 need rank 3, whatever their ID ends in.
+    for (const track of [41, 42, 43]) expect(fellowshipMinRank(track)).toBe(3)
   })
 })
 

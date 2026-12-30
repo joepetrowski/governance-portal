@@ -1,15 +1,26 @@
 # Polkadot Governance Portal
 
 The [Polkadot Governance Portal](https://polkadot.petrow.ski/) is a tool for creating and following
-active referenda. Its focus is Polkadot, specifically the Root, Whitelisted Caller, and Staking
-Admin tracks. It also supports Kusama, including upgrade referenda that use the Polkadot Fellowship
-to whitelist a proposal.
+active referenda. Its focus is Polkadot, and by default the Root, Whitelisted Caller, and Wish for
+Change tracks and the Fellowship's own business. The other tracks are a switch away. It also
+supports Kusama, including upgrade referenda that use the Polkadot Fellowship to whitelist a
+proposal.
 
 ## Features
 
 The portal:
 
 - Lists active referenda and lets connected accounts vote on them.
+- Follows a few tracks unless asked for more. The tracks are in groups with a switch each: Core
+  (Root, Whitelisted Caller, and Wish for Change), Network Admin, and Treasury for the public, and
+  Fellows (the tracks of the ranks), Member Management, and Kill Switch for the Fellowship. Core,
+  Fellows, and Kill Switch are on at first, and a switch above them turns every group on or off.
+  A group's switch lists its tracks, as the chains have them, while the mouse rests on it or
+  the keyboard is on it. A Fellowship referendum that whitelists a call shows with the
+  Whitelisted Caller track, whether or not Fellows is on. The referendum that a link names shows
+  whatever is switched on. So does one that an account of the wallet submitted, if it was read:
+  any of the Fellowship, and a public one on a track that the portal can propose on or that is
+  switched on.
 - Lets an account act for a Fellowship member that has made it a proxy on Collectives. It votes,
   opens Fellowship referenda, and places their decision deposits for the member, with
   `Proxy.proxy`. Deposits come from the member's account, and fees from the account that signs.
@@ -65,12 +76,14 @@ The portal:
 The portal presents a unified view of the network, exposing details like specific parachains only
 when pertinent to evaluating a proposal.
 
-The page has two columns once a wallet is connected. One is about the network: the release wizard,
-the panel for proposing a call, approved upgrades, and the referenda. The other is about the
-accounts of the wallet: Fellowship membership and account cleanup. It stays in view while the
-referenda scroll. A window narrower than 1,280 pixels has one column, with the accounts above the
-network. There, the panels of the accounts are folded to a line each that says what needs
-attention, so that the referenda stay near the top.
+The page has up to three columns. The first holds the switches of the tracks. The second is about
+the network: the release wizard, the panel for proposing a call, approved upgrades, and the
+referenda. The third is there once a wallet is connected, and is about its accounts: Fellowship
+membership and account cleanup. The columns beside the network stay in view while the referenda
+scroll. The switches have their column from 1,280 pixels without a wallet and from 1,536 pixels
+with one, and are otherwise in a panel above the referenda. A window narrower than 1,280 pixels
+has one column, with the accounts above the network. There, the panels of the accounts are folded
+to a line each that says what needs attention, so that the referenda stay near the top.
 The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The
 release wizard and the panel for proposing a call are folded at any width, unless a link opened
 them. A submission that is under way is listed under "Your submissions" while its panel is folded.
@@ -80,10 +93,15 @@ When possible, the portal presents information semantically. For example, instea
 release and displays "System upgrade to version 2.6.0". When it cannot confidently express this, it
 defaults to plainly stating a proposal's calls.
 
-The portal is a static site and does not store any information specific to users. It reads only
-live chain state and does not index data itself or rely on API calls to third-party indexers. It
-uses GitHub's API to download runtime build artifacts. It hashes each Wasm blob and compares the
-hash to the release notes, but it does not build the blob from source.
+The portal is a static site and keeps nothing about its users outside their browsers. A visitor's
+choice of tracks is stored in the browser alone. It reads only live chain state and does not index
+data itself or rely on API calls to third-party indexers. It uses GitHub's API to download runtime
+build artifacts. It hashes each Wasm blob and compares the hash to the release notes, but it does
+not build the blob from source.
+
+The switches decide which public tracks are read, not only which are shown. The tracks that the
+portal can propose on are read whatever is switched on, since the panels check what is already
+open, and so is every Fellowship referendum, which one read gives.
 
 To find the ongoing referenda, the portal reads from the newest down, and can usually stop early.
 When it cannot, it reads all of them once, and the browser then remembers the oldest one that is
@@ -126,7 +144,8 @@ Everyday commands:
 
 Maintenance commands:
 
-- `npm run snapshot`: print the proposals the page would show, read from live chains.
+- `npm run snapshot`: print the proposals that the page reads for the switches that are on by
+  default, from live chains.
 - `npx tsx scripts/fixtures.ts`: record the test fixtures again from live chains.
 - `npx papi update`: refresh the bundled chain metadata in `.papi/`, then `npx papi`.
 
