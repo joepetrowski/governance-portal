@@ -7,6 +7,7 @@ import type { AccountStatus } from "../src/gov/votes"
 import {
   fellowshipBlock,
   fellowshipFlowKey,
+  openAnchors,
   publicBlock,
   publicFlowKey,
   whitelistKey,
@@ -111,6 +112,31 @@ describe("publicBlock", () => {
     const exact = status({ free: { assetHub: DOT, collectives: 0n, kusamaAssetHub: 0n } })
     expect(block({ status: exact })).toBeNull()
     expect(block({ status: status(), network: "kusama" })).toContain("on Kusama Asset Hub")
+  })
+})
+
+describe("openAnchors", () => {
+  it("names the referenda that a step would say are open already", () => {
+    const both = proposal({
+      fellowship: { network: "polkadot", body: "fellowship", index: 3 },
+      open: { network: "polkadot", body: "open", trackId: WHITELISTED_CALLER.id, index: 12 },
+    })
+    expect(openAnchors(both, WHITELISTED_CALLER)).toEqual({
+      fellowship: "fellowship-3",
+      open: "polkadot-12",
+    })
+    // A public referendum on another track does not block the step, so it gets no link.
+    expect(openAnchors(both, ROOT).open).toBeUndefined()
+    expect(publicBlock("polkadot", ROOT, both, snapshot(), status(), DOT)).toBeNull()
+  })
+
+  it("names nothing when nothing is open", () => {
+    expect(openAnchors(undefined, WHITELISTED_CALLER)).toEqual({})
+    const kusama = proposal({
+      network: "kusama",
+      open: { network: "kusama", body: "open", trackId: ROOT.id, index: 7 },
+    })
+    expect(openAnchors(kusama, ROOT)).toEqual({ open: "kusama-7" })
   })
 })
 

@@ -130,11 +130,27 @@ export default function App() {
   const targetShown =
     target !== undefined && (proposals.includes(target) || finishedShown.includes(target))
   const reached = useRef<string | null>(null)
+  // How often a link to the card that the address names already was followed. It changes nothing
+  // in the address, so the page hears the click itself, and shows the card as it does when the
+  // address comes to name it: on its network, though the visitor chose another since.
+  const [again, setAgain] = useState(0)
   useEffect(() => {
-    if (!target || !targetShown || reached.current === anchor) return
-    reached.current = anchor
+    const followed = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null
+      const href = link?.getAttribute("href")
+      if (!href?.startsWith("#") || href !== window.location.hash) return
+      setAgain((count) => count + 1)
+      setPicked((current) => ({ ...current, anchor: null }))
+    }
+    document.addEventListener("click", followed)
+    return () => document.removeEventListener("click", followed)
+  }, [])
+  useEffect(() => {
+    const asked = `${anchor}:${again}`
+    if (!target || !targetShown || reached.current === asked) return
+    reached.current = asked
     document.getElementById(proposalAnchor(target))?.scrollIntoView()
-  }, [anchor, target, targetShown])
+  }, [anchor, again, target, targetShown])
   // A link to a referendum that is not listed is said to be so, once its network and the finished
   // referenda have been read.
   const linked = anchor ? parseAnchor(anchor) : null

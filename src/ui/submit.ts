@@ -5,7 +5,7 @@ import { createContext } from "react"
 import type { FellowshipActor } from "../actor"
 import { type Network, NETWORKS } from "../chains"
 import { chainLabel } from "../gov/decode"
-import type { Proposal, Snapshot } from "../gov/load"
+import { type Proposal, type Snapshot, stageAnchor } from "../gov/load"
 import { openOn } from "../gov/propose"
 import { FELLOWSHIP_SUBMIT_RANK } from "../gov/release"
 import type { PublicTrack } from "../gov/tracks"
@@ -80,6 +80,22 @@ export function fellowshipBlock(
           : `The selected account has rank ${status.rank}.`)
     )
   return null
+}
+
+/**
+ * The anchors of the referenda of `existing` that are open already, by the step that would open
+ * each: the Fellowship one, and the public one on `track`. A step that is blocked because its
+ * referendum is open links to the card with its anchor. See `fellowshipBlock` and `publicBlock`.
+ */
+export function openAnchors(
+  existing: Proposal | undefined,
+  track: PublicTrack,
+): { fellowship?: string; open?: string } {
+  const open = openOn(existing, track)
+  return {
+    fellowship: existing?.fellowship && stageAnchor(existing.fellowship),
+    open: open && stageAnchor(open),
+  }
 }
 
 /**

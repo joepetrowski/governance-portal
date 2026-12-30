@@ -54,6 +54,11 @@ export function SubmitStep(props: {
   reserves?: bigint
   /** Why it should not be submitted, if anything. */
   blocked: string | null
+  /**
+   * The anchor of the referendum that is already open, when that is why. The step then links to
+   * its card, which the page shows though the group of its track is switched off.
+   */
+  openAs?: string
   /** For a Fellowship step, the calls that its referenda whitelist, by their `whitelistKey`. */
   whitelists?: string[]
   /** What is known of the account that pays the deposits. */
@@ -84,7 +89,17 @@ export function SubmitStep(props: {
       {active && flow ? (
         <FlowStatus flow={flow} />
       ) : props.blocked ? (
-        <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">{props.blocked}</p>
+        <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
+          {props.blocked}
+          {props.openAs && (
+            <>
+              {" "}
+              <a className="font-medium underline" href={`#${props.openAs}`}>
+                Show it
+              </a>
+            </>
+          )}
+        </p>
       ) : !account ? (
         <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">Connect a wallet to submit.</p>
       ) : (
