@@ -1,11 +1,14 @@
 import { useState } from "react"
 import { NETWORKS } from "../chains"
+import { decisionWords } from "../gov/decision"
 import { FINISHED_MS, finishedAgo } from "../gov/finished"
 import { isFinished, type Proposal, proposalAnchor } from "../gov/load"
 import { type ReleaseHashes, upgradeVersion } from "../gov/versions"
 import type { AccountStatus } from "../gov/votes"
+import { AccountName } from "./AccountName"
 import { CallTree } from "./CallTree"
 import { DepositButton } from "./DepositButton"
+import { EvidenceBody } from "./EvidenceBody"
 import { formatList } from "./format"
 import { Short } from "./Short"
 import { Prose } from "./Prose"
@@ -148,12 +151,14 @@ export function ProposalCard(props: Props) {
   const anchor = proposalAnchor(proposal)
   const release = upgradeVersion(proposal, props.releaseHashes)
   const count = new Set(proposal.upgrades.map((u) => u.chain)).size
-  const subject = count === 1 ? short(proposal.upgrades[0]?.chain ?? "") : `${count} chains`
+  const subject = count === 1 ? short(proposal.upgrades[0]?.chain ?? "") : `${count} Chains`
   const title = !release
     ? proposal.title
     : release.whole
-      ? `System upgrade to version ${release.version}`
-      : `Runtime upgrade of ${subject} to version ${release.version}`
+      ? `System Upgrade to Version ${release.version}`
+      : `Runtime Upgrade of ${subject} to Version ${release.version}`
+  const decision = proposal.decision && decisionWords(proposal.decision)
+  const { evidence } = proposal
   return (
     <article
       id={anchor}
@@ -165,7 +170,16 @@ export function ProposalCard(props: Props) {
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <h2 className="text-lg font-semibold">
-          <Prose>{title}</Prose>
+          {decision ? (
+            // The member goes by its identity, which the Fellowship has on Polkadot.
+            <>
+              {decision[0]}
+              <AccountName address={proposal.decision!.who} network="polkadot" />
+              {decision[1]}
+            </>
+          ) : (
+            <Prose>{title}</Prose>
+          )}
         </h2>
         <div className="flex items-center gap-3">
           <CardLink anchor={anchor} />
@@ -200,6 +214,23 @@ export function ProposalCard(props: Props) {
             </li>
           ))}
         </ul>
+      )}
+      {proposal.decision && evidence !== undefined && (
+        <div className="mt-2 text-sm">
+          {evidence === null ? (
+            <p className="text-zinc-600 dark:text-zinc-400">
+              The member has no evidence on record.
+            </p>
+          ) : (
+            <>
+              <p className="text-zinc-600 dark:text-zinc-400">
+                The member's evidence on record, which asks for{" "}
+                {evidence.wish === "Retention" ? "retention" : "promotion"}:
+              </p>
+              <EvidenceBody bytes={evidence.bytes} />
+            </>
+          )}
+        </div>
       )}
       {isFinished(proposal) && finishedAgo(proposal) > FINISHED_MS && (
         <p className="mt-2 text-sm text-amber-800 dark:text-amber-300">

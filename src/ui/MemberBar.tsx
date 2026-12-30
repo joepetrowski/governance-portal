@@ -1,4 +1,3 @@
-import { toHex } from "polkadot-api/utils"
 import { type ReactNode, useState } from "react"
 import { type FellowshipActor, useFellowship } from "../actor"
 import { type Snapshot, stageAnchor } from "../gov/load"
@@ -8,7 +7,6 @@ import {
   EVALUATIONS_REPO,
   evaluationLink,
   evaluationPr,
-  evidenceText,
   evidenceTx,
   firstWish,
   hasReferendum,
@@ -40,7 +38,8 @@ import { useWide } from "../useWide"
 import { type Account, useWallet } from "../wallet"
 import { AccountName } from "./AccountName"
 import { Fold } from "./Fold"
-import { formatDate, formatDateTime, formatUnits, relativeTime, shortHex } from "./format"
+import { EvidenceBody } from "./EvidenceBody"
+import { formatDate, formatDateTime, formatUnits, relativeTime } from "./format"
 import { OpenReferendum } from "./OpenReferendum"
 import { choice, useSubmit } from "./tx"
 import { TxStatus } from "./TxStatus"
@@ -361,29 +360,12 @@ const linkClass = "underline"
 function EvidenceOnRecord({ member }: { member: Member }) {
   if (!member.evidence) return <p className={`mt-1 text-sm ${muted}`}>None on record.</p>
   const { wish, bytes } = member.evidence
-  const text = evidenceText(bytes)
-  const pr = text === null ? null : evaluationPr(text)
   return (
     <div className="mt-1 text-sm">
       <p className={muted}>
         On record, asking for {wish === "Retention" ? "retention" : "promotion"}:
       </p>
-      {pr !== null ? (
-        <p className="mt-1">
-          <a className={linkClass} href={evaluationLink(pr)} target="_blank" rel="noreferrer">
-            Pull request #{pr} of polkadot-fellows/Evaluations
-          </a>
-        </p>
-      ) : text !== null ? (
-        <p className="mt-1 max-h-40 overflow-y-auto rounded-md border border-zinc-200 p-2 break-words whitespace-pre-wrap dark:border-zinc-800">
-          {text}
-        </p>
-      ) : (
-        <p className="mt-1">
-          {bytes.length} bytes that are not text, such as the hash of a document kept elsewhere:{" "}
-          <code className="text-xs">{shortHex(toHex(bytes))}</code>
-        </p>
-      )}
+      <EvidenceBody bytes={bytes} />
     </div>
   )
 }

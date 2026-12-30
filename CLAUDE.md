@@ -15,7 +15,7 @@ the deployment. Read it first. This file holds the conventions that the README d
   a service, analytics, or an API that the portal would depend on. The one exception is Subsquare:
   The editor for a referendum's title and description reads from and posts to its API, only when
   a submitter opens it. Nothing else may depend on Subsquare.
-- **Do not guess.** Show a semantic description (such as "System upgrade to version 2.6.0") only
+- **Do not guess.** Show a semantic description (such as "System Upgrade to Version 2.6.0") only
   when the code can establish it with high confidence, for example by matching a hash. Otherwise
   state the calls plainly. The same applies to code and documentation: Verify chain behavior
   against metadata or pallet source instead of recalling it.
@@ -105,6 +105,8 @@ and pull request descriptions.
 - Write time in 24-hour format.
 - Put punctuation outside quotation marks unless it is part of the quoted text, as The Economist
   does.
+- Write the title of a card in title case, as The Chicago Manual of Style does: "Runtime Upgrade
+  of 7 Chains". Code and names in it keep their own case.
 - Capitalize the first word after a colon when a complete sentence follows. Prefer two sentences to
   one long sentence joined by a colon.
 - Write for a reader who knows Polkadot but not this code. Say what a thing does in plain words.

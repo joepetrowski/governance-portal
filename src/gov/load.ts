@@ -18,6 +18,13 @@ import {
 } from "../chains"
 import { formatBalance, formatList } from "../ui/format"
 import { type Curve, delay, threshold } from "./curves"
+import {
+  decisionTitle,
+  type Evidence,
+  loadEvidence,
+  type MemberDecision,
+  memberDecision,
+} from "./decision"
 import { knownFloor, rememberFloor } from "./floors"
 import { DEFAULT_GROUPS, type Enabled, trackRead, type TrackRef } from "./groups"
 import {
@@ -32,6 +39,7 @@ import {
   hexOf,
   type CallNode,
   chainLabel,
+  type ChainRef,
   decodeCall,
   effects,
   isCallTo,
@@ -122,7 +130,7 @@ export interface Proposal {
   id: string
   /** The network the proposal acts on, which a Fellowship referendum reaches over the bridge. */
   network: Network
-  /** What the proposal does, in a line. Backticks mark code. */
+  /** What the proposal does, in a line, in title case. Backticks mark code. */
   title: string
   /** An upgrade, another whitelisted call, or anything else. */
   kind: "upgrade" | "whitelist" | "other"
@@ -165,6 +173,18 @@ export interface Proposal {
   undecoded: string[]
   /** The call that will actually execute, for display. */
   call: CallNode | null
+  /**
+   * What the proposal decides about a member of the Fellowship, when it is a Fellowship
+   * referendum that only retains or promotes one. The title says so. See `memberDecision`.
+   */
+  decision?: MemberDecision
+  /**
+   * The evidence that the member of `decision` has on record, in an active proposal. Null if the
+   * member has none. Not set if it was not read: in a finished proposal, for which it is not read
+   * since the chain drops the evidence when it retains or promotes the member, or when the read
+   * failed.
+   */
+  evidence?: Evidence | null
 }
 
 /**
@@ -904,22 +924,45 @@ function upgradesIn(call: CallNode | null): Upgrade[] {
 /** How a node is named in a title. Backticks mark code, which the interface shows preformatted. */
 const nameOf = (n: CallNode) => (n.xcm ? `XCM \`${n.name}\`` : `\`${n.pallet}.${n.name}\``)
 
+/** Words that stay in lower case within a title. */
+const SMALL_WORDS = new Set(["a", "an", "and", "of", "on", "the", "to"])
+
+/**
+ * The label of a chain as it stands within a title, which is in title case: "Polkadot Parachain
+ * 2000" for "Polkadot parachain 2000". Only words that are all in lower case are capitalized, and
+ * not the small ones, so that names and numbers stay as they are.
+ */
+export const chainInTitle = (label: string): string =>
+  label
+    .split(" ")
+    .map((word) =>
+      /^[a-z]+$/.test(word) && !SMALL_WORDS.has(word)
+        ? word.charAt(0).toUpperCase() + word.slice(1)
+        : word,
+    )
+    .join(" ")
+
+/** The title of a Fellowship referendum that whitelists a call on a chain. */
+export const whitelistTitle = (on: ChainRef): string =>
+  `Whitelist a Call on ${chainInTitle(chainLabel(on))}`
+
 /**
  * What a call does, by the names of the calls that it leads to and their chains, as in
- * "`Treasury.spend` on Asset Hub". Code is marked with backticks.
+ * "`Treasury.spend` on Asset Hub". It is a title, so it is in title case. Code is marked with
+ * backticks and keeps its own case.
  */
 export function describeCall(call: CallNode | null): string {
-  if (!call) return "Proposal not available"
-  if (call.undecoded) return "Undecoded call"
+  if (!call) return "Proposal Not Available"
+  if (call.undecoded) return "Undecoded Call"
   const leaves = effects(call).filter((n) => !n.undecoded)
   if (leaves.length === 0) {
     const undecoded = [...walk(call)].filter((n) => n.undecoded)
-    const targets = [...new Set(undecoded.map((n) => chainLabel(n.chain)))]
+    const targets = [...new Set(undecoded.map((n) => chainInTitle(chainLabel(n.chain))))]
     return `Call on ${formatList(targets)}`
   }
   const names = [...new Set(leaves.map(nameOf))]
-  const where = [...new Set(leaves.map((n) => chainLabel(n.chain)))]
-  const what = names.length > 2 ? [...names.slice(0, 2), `${names.length - 2} more`] : names
+  const where = [...new Set(leaves.map((n) => chainInTitle(chainLabel(n.chain))))]
+  const what = names.length > 2 ? [...names.slice(0, 2), `${names.length - 2} More`] : names
   return `${formatList(what)} on ${formatList(where)}`
 }
 
@@ -958,12 +1001,16 @@ export function makeProposal(parts: {
     upgrades.length > 0 && parts.call
       ? effects(parts.call).filter((n) => !isUpgrade(n) && !n.undecoded).length
       : 0
-  const others = otherEffects === 1 ? "1 other call" : `${otherEffects} other calls`
+  const others = otherEffects === 1 ? "1 Other Call" : `${otherEffects} Other Calls`
+  // A Fellowship referendum that stands alone may decide on a member, and nothing else. The
+  // decision is set only where the title is made from it, so that the two cannot disagree.
+  const alone = !parts.open && !parts.whitelist && !parts.fallbackTitle && upgrades.length === 0
+  const decision = (alone && memberDecision(parts.fellowship ?? parts.endedFellowship)) || undefined
+  const upgraded = chains.length === 1 ? chainInTitle(chains[0] ?? "") : `${chains.length} Chains`
   const title =
     upgrades.length > 0
-      ? `Runtime upgrade of ${chains.length === 1 ? chains[0] : `${chains.length} chains`}` +
-        (otherEffects > 0 ? ` and ${others}` : "")
-      : (parts.fallbackTitle ?? describeCall(parts.call))
+      ? `Runtime Upgrade of ${upgraded}` + (otherEffects > 0 ? ` and ${others}` : "")
+      : (parts.fallbackTitle ?? (decision ? decisionTitle(decision) : describeCall(parts.call)))
   return {
     id: [
       parts.open && `${parts.network}-open-${parts.open.index}`,
@@ -984,7 +1031,25 @@ export function makeProposal(parts: {
     otherEffects,
     undecoded,
     call: parts.call,
+    ...(decision ? { decision } : {}),
   }
+}
+
+/** How long the evidence of members may take to read before the snapshot goes without it. */
+const EVIDENCE_DEADLINE_MS = 10_000
+
+/**
+ * Give each active proposal that decides on a member the evidence that the member has on record.
+ * The evidence helps a voter and decides nothing on the page, so a read that fails or takes too
+ * long leaves it out.
+ */
+async function addEvidence(proposals: Proposal[]): Promise<void> {
+  const deciding = proposals.filter((p) => p.decision && p.fellowship)
+  const found = await orNothing(
+    loadEvidence(deciding.map((p) => p.decision!.who)),
+    EVIDENCE_DEADLINE_MS,
+  )
+  if (found) deciding.forEach((proposal, i) => (proposal.evidence = found[i] ?? null))
 }
 
 /** How long a network other than Polkadot may take to answer before it counts as unreachable. */
@@ -1127,7 +1192,7 @@ export async function loadSnapshot(
         fellowship: stage,
         whitelist: request ? { hash: request.hash, whitelisted } : undefined,
         call: stage.call,
-        fallbackTitle: request ? `Whitelist a call on ${chainLabel(request.on)}` : undefined,
+        fallbackTitle: request ? whitelistTitle(request.on) : undefined,
       }),
     )
   }
@@ -1135,6 +1200,7 @@ export async function loadSnapshot(
   const rank = { upgrade: 0, whitelist: 1, other: 2 }
   const newest = (p: Proposal) => p.open?.index ?? p.fellowship?.index ?? 0
   proposals.sort((a, b) => rank[a.kind] - rank[b.kind] || newest(b) - newest(a))
+  await addEvidence(proposals)
   const ended = [...openByNetwork.flatMap((read) => read.ended), ...fellowshipRead.ended]
   return {
     proposals,

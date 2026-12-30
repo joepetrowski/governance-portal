@@ -11,10 +11,10 @@ const STALE_MS = 10 * 60_000
 /**
  * Identities of the accounts that the page shows: those that submitted a referendum of the
  * snapshot or of the finished proposals, or placed its decision deposit, and the Fellowship
- * members that the wallet has a proxy for, who are named on Polkadot. Each account is read once,
- * and again every ten minutes while it is shown, so that a name that is cleared or judged
- * erroneous does not keep its mark. An account that could not be read is tried again with the
- * next snapshot.
+ * members that a referendum retains or promotes or that the wallet has a proxy for, who are named
+ * on Polkadot. Each account is read once, and again every ten minutes while it is shown, so that
+ * a name that is cleared or judged erroneous does not keep its mark. An account that could not be
+ * read is tried again with the next snapshot.
  */
 export function useNames(
   snapshot: Snapshot | null,
@@ -31,10 +31,13 @@ export function useNames(
   useEffect(() => {
     if (!snapshot) return
     const now = Date.now()
-    const members = [...proxies.usable, ...proxies.delayed].map((proxy) => proxy.real)
+    const proposals = [...snapshot.proposals, ...finished]
+    const members = [...proxies.usable, ...proxies.delayed]
+      .map((proxy): string | undefined => proxy.real)
+      .concat(proposals.map((p) => p.decision?.who))
     for (const network of NETWORK_IDS) {
       const done = read.current[network]
-      const wanted = [...snapshot.proposals, ...finished]
+      const wanted = proposals
         .flatMap((p) => [p.fellowship, p.endedFellowship, p.open])
         .filter((stage) => stage?.network === network)
         .flatMap((stage) => [stage?.submitter, stage?.deposit.placed?.who])

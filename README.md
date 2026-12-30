@@ -34,6 +34,11 @@ The portal:
   also open the referendum that decides it. The member also sets its salary to active or passive,
   and joins the payroll, registers, and claims its salary. A proxy of a member can do the same
   for it, as far as its kind of proxy permits.
+- Titles a Fellowship referendum that only retains or promotes a member by what it decides, such
+  as "Retain Alice at Rank I", with the member by its identity on Polkadot. It does so only when
+  the call is `FellowshipCore.approve`, `promote`, or `promote_fast` itself, on a track whose
+  origin may make it. Any other referendum is titled by its calls. While the referendum is
+  active, its card shows the evidence that the member has on record.
 - Links related referenda, such as a Whitelisted Caller referendum and the Fellowship referendum
   that whitelists it.
 - Offers to place the decision deposit and vote aye when opening a referendum. Both are chosen by
@@ -91,7 +96,7 @@ them. A submission that is under way is listed under "Your submissions" while it
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
-release and displays "System upgrade to version 2.6.0". When it cannot confidently express this, it
+release and displays "System Upgrade to Version 2.6.0". When it cannot confidently express this, it
 defaults to plainly stating a proposal's calls.
 
 The portal is a static site and keeps nothing about its users outside their browsers. A visitor's
