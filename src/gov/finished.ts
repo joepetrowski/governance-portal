@@ -5,6 +5,7 @@
 import { assetHubApi, collectivesApi, getClient, type Network } from "../chains"
 import { orNothing } from "../util"
 import { chainLabel } from "./decode"
+import { ALL_GROUPS } from "./groups"
 import {
   blockMsOf,
   type EndedRef,
@@ -103,8 +104,8 @@ export function finishedProposals(stages: Stage[], whitelisters: Map<string, Sta
 /**
  * The proposals that finished in the last day, with the one that `linked` names if it has ended,
  * whenever that was. `linked` is an anchor from the address of the page. A referendum that cannot
- * be read as it was before it ended is left out, as is a public one on a track that the portal
- * does not show.
+ * be read as it was before it ended is left out, as is a public one on a track that the snapshot
+ * was not read for, unless it is the one that `linked` names.
  */
 export async function loadFinished(snapshot: Snapshot, linked: string | null): Promise<Proposal[]> {
   const refs = snapshot.ended.filter((ref) => endedAgo(ref) <= FINISHED_MS)
@@ -122,7 +123,17 @@ export async function loadFinished(snapshot: Snapshot, linked: string | null): P
   }
 
   const read = await Promise.all(
-    refs.map((ref) => orNothing(loadEndedStage(ref, snapshot.pending), DEADLINE_MS)),
+    refs.map((ref) =>
+      orNothing(
+        // The referendum that the link names is read whatever its track.
+        loadEndedStage(
+          ref,
+          snapshot.pending,
+          stageAnchor(ref) === linked ? ALL_GROUPS : snapshot.groups,
+        ),
+        DEADLINE_MS,
+      ),
+    ),
   )
   const stages = read.filter((stage) => !!stage)
   // The Fellowship referenda that whitelisted what the public ones dispatched.

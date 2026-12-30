@@ -43,6 +43,7 @@ import { Fold } from "./Fold"
 import {
   DEFERRED_NOTE,
   fellowshipBlock,
+  openAnchors,
   fellowshipFlowKey,
   publicBlock,
   publicFlowKey,
@@ -223,6 +224,7 @@ function Result(props: {
           status={actor?.status}
           proxy={proxy}
           blocked={fellowshipBlocked}
+          openAs={openAnchors(existing, WHITELISTED_CALLER).fellowship}
           whitelists={[keyOf(built)]}
           makeTx={() => rechecked(built).then(() => fellowshipSubmitTx(built, proxy))}
           onSubmitted={props.onSubmitted}
@@ -240,6 +242,7 @@ function Result(props: {
           reserves={built.submissionDeposit}
           status={status}
           blocked={publicBlocked}
+          openAs={openAnchors(existing, WHITELISTED_CALLER).open}
           makeTx={() => rechecked(built).then(() => publicSubmitTx(built))}
           onSubmitted={props.onSubmitted}
         />

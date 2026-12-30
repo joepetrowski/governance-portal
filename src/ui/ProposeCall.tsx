@@ -26,6 +26,7 @@ import { Short } from "./Short"
 import {
   DEFERRED_NOTE,
   fellowshipBlock,
+  openAnchors,
   fellowshipFlowKey,
   publicBlock,
   publicFlowKey,
@@ -135,6 +136,7 @@ function Built(props: {
             status={actor?.status}
             proxy={proxy}
             blocked={fellowshipBlock(existing, actor, props.snapshot, sent.has(whitelisted))}
+            openAs={openAnchors(existing, track).fellowship}
             whitelists={[whitelisted]}
             makeTx={() => rechecked().then(() => fellowshipSubmitTx(built, proxy))}
             onSubmitted={props.onSubmitted}
@@ -162,6 +164,7 @@ function Built(props: {
             status,
             built.submissionDeposit,
           )}
+          openAs={openAnchors(existing, track).open}
           makeTx={() => rechecked().then(() => publicSubmitTx(built))}
           onSubmitted={props.onSubmitted}
         />

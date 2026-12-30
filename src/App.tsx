@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { CHAINS, type Network, NETWORK_IDS, NETWORKS } from "./chains"
-import { findByAnchor, parseAnchor, type Proposal, proposalAnchor } from "./gov/load"
+import { covers, proposalShown } from "./gov/groups"
+import { findByAnchor, linkedPublic, parseAnchor, type Proposal, proposalAnchor } from "./gov/load"
 import { type Fellowship, FellowshipContext } from "./actor"
 import { NamesContext } from "./names"
-import { actorsFor, pickActor } from "./gov/proxy"
+import { actorsFor, pickActor, sameAccount } from "./gov/proxy"
 import { CleanupPanel } from "./ui/CleanupPanel"
 import { formatTime } from "./ui/format"
 import { ActingFor } from "./ui/ActingFor"
@@ -13,6 +14,7 @@ import { ProposalCard } from "./ui/ProposalCard"
 import { ProposeCall } from "./ui/ProposeCall"
 import { ReleaseWizard } from "./ui/ReleaseWizard"
 import { SentProvider } from "./ui/SubmitStep"
+import { TrackSwitches } from "./ui/TrackSwitches"
 import { choice } from "./ui/tx"
 import { UpgradePanel } from "./ui/UpgradePanel"
 import { WalletButton } from "./ui/WalletButton"
@@ -25,17 +27,22 @@ import { useNames } from "./useNames"
 import { useCleanups } from "./useCleanups"
 import { useReleaseHashes } from "./useReleaseHashes"
 import { useSnapshot } from "./useSnapshot"
+import { useTrackGroups } from "./useTrackGroups"
+import { useVeryWide, useWide } from "./useWide"
 import { useWallet } from "./wallet"
 
 /**
- * The page: header with the wallet and whom it acts for in the Fellowship, and below it two
- * columns. One is about the network: the release wizard, the panel for proposing a call, approved
- * upgrades, and the open proposals. The other is about the accounts of the wallet: the standing of
- * that member, and pending cleanup. In a window that is too narrow for both, the accounts are
- * above the network.
+ * The page: header with the wallet and whom it acts for in the Fellowship, and below it up to
+ * three columns. The first holds the switches that choose the tracks. The second is about the
+ * network: the release wizard, the panel for proposing a call, approved upgrades, and the open
+ * proposals. The third is about the accounts of the wallet: the standing of that member, and
+ * pending cleanup. In a window that is too narrow for all of them, the accounts are above the
+ * network, and the switches are above the proposals.
  */
 export default function App() {
-  const { snapshot, error, refresh } = useSnapshot()
+  const { enabled, toggle, setAll } = useTrackGroups()
+  const anchor = useAnchor()
+  const { snapshot, error, refresh } = useSnapshot(enabled, anchor)
   const wallet = useWallet()
   const statuses = useAccountStatuses(
     wallet.accounts.map((a) => a.address),
@@ -71,7 +78,6 @@ export default function App() {
     chainUpgrades.length > 0 || (snapshot?.proposals.some((p) => p.upgrades.length > 0) ?? false),
   )
 
-  const anchor = useAnchor()
   const { finished, done: finishedRead } = useFinished(snapshot, anchor)
   const names = useNames(snapshot, finished, proxies)
 
@@ -97,19 +103,54 @@ export default function App() {
       ? target.network
       : picked.shown
   const setShown = (next: Network | "all") => setPicked({ shown: next, anchor })
-  const proposals = snapshot?.proposals.filter((p) => visible(p, shown)) ?? []
-  const finishedShown = finished.filter((p) => visible(p, shown))
+  // Of the referenda that were read, one that an account of the wallet submitted, or a member
+  // that it acts for, is shown though its track is switched off. Whoever opens a referendum from
+  // this page so finds it in the list, since the tracks that the page opens them on are always
+  // read. One on another track that is switched off is not read, and so not shown. The card that
+  // the address of the page links to is shown as well.
+  const mine = [
+    ...wallet.accounts.map((a) => a.address),
+    ...fellowship.members.map((m) => m.status.address),
+  ]
+  const own = (p: Proposal) =>
+    [p.open, p.fellowship, p.endedFellowship].some(
+      (stage) => stage && mine.some((address) => sameAccount(address, stage.submitter)),
+    )
+  const listed = (p: Proposal) =>
+    visible(p, shown) && (proposalShown(p, enabled) || p === target || own(p))
+  const proposals = snapshot?.proposals.filter(listed) ?? []
+  const finishedShown = finished.filter(listed)
+  // Switching a group on shows what was read of it at once, and the rest when it has been read.
+  const readingTracks = snapshot !== null && !covers(snapshot.groups, enabled)
+  // The snapshot on the page may have been read before the address named this referendum.
+  const readingLink = snapshot !== null && snapshot.linked !== linkedPublic(anchor)
 
   // The page scrolls to the card the first time it is there. After that the browser follows links
   // to cards by itself.
   const targetShown =
     target !== undefined && (proposals.includes(target) || finishedShown.includes(target))
   const reached = useRef<string | null>(null)
+  // How often a link to the card that the address names already was followed. It changes nothing
+  // in the address, so the page hears the click itself, and shows the card as it does when the
+  // address comes to name it: on its network, though the visitor chose another since.
+  const [again, setAgain] = useState(0)
   useEffect(() => {
-    if (!target || !targetShown || reached.current === anchor) return
-    reached.current = anchor
+    const followed = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null
+      const href = link?.getAttribute("href")
+      if (!href?.startsWith("#") || href !== window.location.hash) return
+      setAgain((count) => count + 1)
+      setPicked((current) => ({ ...current, anchor: null }))
+    }
+    document.addEventListener("click", followed)
+    return () => document.removeEventListener("click", followed)
+  }, [])
+  useEffect(() => {
+    const asked = `${anchor}:${again}`
+    if (!target || !targetShown || reached.current === asked) return
+    reached.current = asked
     document.getElementById(proposalAnchor(target))?.scrollIntoView()
-  }, [anchor, target, targetShown])
+  }, [anchor, again, target, targetShown])
   // A link to a referendum that is not listed is said to be so, once its network and the finished
   // referenda have been read.
   const linked = anchor ? parseAnchor(anchor) : null
@@ -118,6 +159,7 @@ export default function App() {
     finishedRead &&
     linked &&
     !target &&
+    !readingLink &&
     (linked.where === "fellowship" ||
       !(snapshot.pending.includes(linked.where) || snapshot.unreachable.includes(linked.where)))
       ? `${linked.where === "fellowship" ? "Fellowship" : NETWORKS[linked.where].name} referendum #${linked.index}`
@@ -131,9 +173,36 @@ export default function App() {
   // The column of the accounts is there only when it has something in it. Both of its panels need
   // a wallet, and the cleanup panel shows for any wallet with accounts.
   const accounts = wallet.accounts.length > 0
+  // The switches have a column of their own where there is room for it beside the others.
+  const wide = useWide()
+  const veryWide = useVeryWide()
+  const beside = accounts ? veryWide : wide
+  const switches = (
+    <TrackSwitches
+      enabled={enabled}
+      tracks={snapshot?.tracks ?? []}
+      onToggle={toggle}
+      onAll={setAll}
+      column={beside}
+    />
+  )
+  const width = beside
+    ? accounts
+      ? "max-w-[93rem]"
+      : "max-w-[69.5rem]"
+    : accounts
+      ? "max-w-4xl xl:max-w-[79.5rem]"
+      : "max-w-4xl"
+  const columns = beside
+    ? `grid items-start gap-6 ${
+        accounts ? "grid-cols-[12rem_minmax(0,54rem)_22rem]" : "grid-cols-[12rem_minmax(0,54rem)]"
+      }`
+    : accounts
+      ? "xl:grid xl:grid-cols-[minmax(0,54rem)_22rem] xl:items-start xl:gap-6"
+      : ""
 
   return (
-    <div className={`mx-auto max-w-4xl px-4 py-8 ${accounts ? "xl:max-w-[79.5rem]" : ""}`}>
+    <div className={`mx-auto px-4 py-8 ${width}`}>
       <NamesContext.Provider value={names}>
         <FellowshipContext.Provider value={fellowship}>
           <header className="mb-6">
@@ -145,17 +214,19 @@ export default function App() {
               </div>
             </div>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-              Active Fellowship referenda, and public referenda of Polkadot and Kusama on the Root,
-              Whitelisted Caller, and Staking Admin tracks.
+              Active referenda of the Fellowship and of the public on Polkadot and Kusama, on the
+              tracks that are switched on.
             </p>
           </header>
 
           {/* The network keeps the width that it has alone, and the accounts stay in view. */}
-          <div
-            className={
-              accounts ? "xl:grid xl:grid-cols-[minmax(0,54rem)_22rem] xl:items-start xl:gap-6" : ""
-            }
-          >
+          <div className={columns}>
+            {beside && (
+              // Above the cards, whose bars would else be drawn over the list of a switch.
+              <div className="sticky top-4 z-10 col-start-1 row-start-1 -m-1 max-h-[calc(100dvh-2rem)] overflow-y-auto p-1">
+                {switches}
+              </div>
+            )}
             {/* The column is on the page without a wallet too, so that the cleanup panel keeps
                 its state, such as a transaction that is under way, if the wallet is
                 disconnected. */}
@@ -163,7 +234,9 @@ export default function App() {
               aria-label="The accounts of the wallet"
               className={
                 accounts
-                  ? "xl:sticky xl:top-4 xl:col-start-2 xl:row-start-1 xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto"
+                  ? `xl:sticky xl:top-4 xl:row-start-1 xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto ${
+                      beside ? "col-start-3" : "xl:col-start-2"
+                    }`
                   : "hidden"
               }
             >
@@ -171,7 +244,7 @@ export default function App() {
               <CleanupPanel cleanups={cleanups} onCleaned={refresh} />
             </aside>
 
-            <main className="min-w-0 xl:col-start-1 xl:row-start-1">
+            <main className={`min-w-0 xl:row-start-1 ${beside ? "col-start-2" : "xl:col-start-1"}`}>
               {error && (
                 <p className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
                   Could not read chain state: {error}.{" "}
@@ -226,22 +299,42 @@ export default function App() {
                 </div>
               )}
 
+              {snapshot && !beside && switches}
+
               {snapshot?.pending.map((network) => (
                 <p key={network} className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
                   Reading {NETWORKS[network].name}…
                 </p>
               ))}
 
+              {/* The element is there before its text, so that the text is announced. */}
+              <div role="status">
+                {readingTracks && (
+                  <p className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
+                    Reading the tracks that were switched on…
+                  </p>
+                )}
+              </div>
+
               {missing && (
                 <p className="mb-3 text-sm text-amber-800 dark:text-amber-300">
-                  {missing} is not among the referenda shown here. It may not exist, it may be on a
-                  track that the portal does not show, or it ended and its last state could not be
-                  read.
+                  {missing} is not among the referenda shown here. It may not exist, or it ended and
+                  its last state could not be read.
                 </p>
               )}
 
-              {snapshot && proposals.length === 0 && (
-                <p className="text-sm text-zinc-500 dark:text-zinc-400">No active referenda.</p>
+              {/* A referendum of the wallet's, or one that a link names, may still be listed. */}
+              {snapshot && enabled.size === 0 && (
+                <p className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
+                  Every group of tracks is switched off. Switch one on to see its referenda.
+                </p>
+              )}
+
+              {snapshot && enabled.size > 0 && proposals.length === 0 && !readingTracks && (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                  No active referenda{shown === "all" ? "" : ` for ${NETWORKS[shown].name}`} on the
+                  tracks that are switched on.
+                </p>
               )}
 
               <div className="space-y-4">

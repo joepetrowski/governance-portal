@@ -19,7 +19,7 @@ import {
 import { formatBalance, formatList } from "../ui/format"
 import { type Curve, delay, threshold } from "./curves"
 import { knownFloor, rememberFloor } from "./floors"
-import { PUBLIC_TRACKS } from "./tracks"
+import { DEFAULT_GROUPS, type Enabled, trackRead, type TrackRef } from "./groups"
 import {
   type Bounded,
   type LastState,
@@ -38,9 +38,6 @@ import {
   NOT_LOADED,
   walk,
 } from "./decode"
-
-/** IDs of the public tracks shown for now: root, whitelisted_caller, staking_admin. */
-const OPEN_TRACKS = new Set(PUBLIC_TRACKS.map((track) => track.id))
 
 /** Where a referendum is in its life cycle. Blocks are on the clock of its stage. */
 export type StageStatus =
@@ -206,6 +203,15 @@ export function parseAnchor(
   return match && where ? { where, index: Number(match[2]) } : null
 }
 
+/**
+ * The anchor, if it names a public referendum, which is read whatever its track when a link to
+ * the page names it. Null for any other anchor: A Fellowship referendum is read in any case.
+ */
+export function linkedPublic(anchor: string | null): string | null {
+  const named = anchor === null ? null : parseAnchor(anchor)
+  return named && named.where !== "fellowship" ? `${named.where}-${named.index}` : null
+}
+
 /** A referendum that has ended, as current chain state still records it. */
 export interface EndedRef {
   /** The network of the referendum. Fellowship referenda are on Polkadot. */
@@ -266,6 +272,22 @@ export interface Snapshot {
    * are missing, and calls on their chains are not decoded.
    */
   pending: Network[]
+  /**
+   * The groups of tracks that this was read for. It holds the public referenda on the tracks that
+   * are read for them, which are more than they show, and every Fellowship referendum. See
+   * `trackRead`.
+   */
+  groups: Enabled
+  /**
+   * The anchor of the public referendum that this read looked for whatever its track, because a
+   * link to the page names it. Null if it looked for none.
+   */
+  linked: string | null
+  /**
+   * Every track that the chains of this read have, of the public of each network and of the
+   * Fellowship, whether or not it is read. The interface lists them under their groups.
+   */
+  tracks: TrackRef[]
   /** Wall-clock time of the read, in milliseconds. */
   loadedAt: number
 }
@@ -323,9 +345,11 @@ export const trackName = (raw: string) => raw.replace(/\0+$/, "").replaceAll("_"
  * Minimum rank that can vote on a Fellowship track, as `MinRankOfClass` in the Collectives runtime
  * (fellowship/tracks.rs). Tracks 1-9 are the voice of that rank and above. Retention (11-16),
  * promotion (21-26), and fast promotion (31-33) tracks end in the rank being decided, and voters
- * must be two ranks above it: Retain at or promote to III Dan needs rank 5.
+ * must be two ranks above it: Retain at or promote to III Dan needs rank 5. The kill switch
+ * tracks (41-43), which the runtimes have from 2.8.0, need rank 3.
  */
 export function fellowshipMinRank(track: number): number {
+  if (track >= 41 && track <= 43) return 3
   return track <= 9 ? track : (track % 10) + 2
 }
 
@@ -452,7 +476,10 @@ export async function scanOngoing(opts: {
   horizon: number
   /** How many referenda are deciding on each track that the scan is asked about, by track ID. */
   deciding: Map<number, number>
-  /** Indexes of the referenda in the queues of those tracks. */
+  /**
+   * Indexes of the referenda in the queues of those tracks, and of any other referendum to read
+   * whatever its track.
+   */
   queued: number[]
   /** The `floor` that an earlier scan of the same referenda and tracks returned, if any. */
   floor?: number
@@ -514,12 +541,19 @@ export async function scanOngoing(opts: {
 }
 
 /**
- * The public referenda of a network that are still ongoing on the shown tracks, among others
- * that the scan comes by. See `scanOngoing`. The scan is asked about the shown tracks only, so
+ * The public referenda of a network that are still ongoing on the tracks in `wanted`, among
+ * others that the scan comes by. See `scanOngoing`. The scan is asked about those tracks only, so
  * that a count that is too high on another track does not send it down to index 0. The floor
- * that it gives is remembered for the scans that follow, on later visits too.
+ * that it gives is remembered for the scans that follow of the same tracks, on later visits too.
  */
-async function ongoingReferenda(network: Network, tracks: TrackInfo[], now: number) {
+async function ongoingReferenda(
+  network: Network,
+  tracks: TrackInfo[],
+  wanted: Set<number>,
+  now: number,
+  /** Indexes of referenda to read whatever their track, as a queued one is read. */
+  also: number[],
+) {
   const api = assetHubApi(network)
   const [count, timeout, decidingCounts, queues] = await Promise.all([
     api.query.Referenda.ReferendumCount.getValue(),
@@ -529,17 +563,17 @@ async function ongoingReferenda(network: Network, tracks: TrackInfo[], now: numb
   ])
   const longest = Math.max(...tracks.map((t) => t.decision_period + t.confirm_period))
   const shown = <T extends { keyArgs: [number] }>(entries: T[]) =>
-    entries.filter(({ keyArgs: [track] }) => OPEN_TRACKS.has(track))
+    entries.filter(({ keyArgs: [track] }) => wanted.has(track))
   const scan = await scanOngoing({
     count,
     horizon: now - (timeout + longest + SCAN_MARGIN),
     deciding: new Map(shown(decidingCounts).map(({ keyArgs: [track], value }) => [track, value])),
-    queued: shown(queues).flatMap(({ value }) => value.map(([index]) => index)),
-    floor: knownFloor(network, OPEN_TRACKS, count),
+    queued: [...shown(queues).flatMap(({ value }) => value.map(([index]) => index)), ...also],
+    floor: knownFloor(network, wanted, count),
     read: (indexes) =>
       api.query.Referenda.ReferendumInfoFor.getValues(indexes.map((i) => [i] as [number])),
   })
-  if (scan.floor !== undefined) rememberFloor(network, OPEN_TRACKS, scan.floor)
+  if (scan.floor !== undefined) rememberFloor(network, wanted, scan.floor)
   return scan
 }
 
@@ -555,7 +589,12 @@ const openTally = (
   nays: formatBalance(nays, network),
 })
 
-async function loadOpenStages(network: Network): Promise<{ stages: Stage[]; ended: EndedRef[] }> {
+async function loadOpenStages(
+  network: Network,
+  enabled: Enabled,
+  /** Index of a referendum to read whatever its track, which a link to the page names. */
+  linked: number | undefined,
+): Promise<{ stages: Stage[]; ended: EndedRef[]; tracks: TrackRef[] }> {
   const api = assetHubApi(network)
   const [tracks, now, issuance, inactive] = await Promise.all([
     api.constants.Referenda.Tracks(),
@@ -566,12 +605,14 @@ async function loadOpenStages(network: Network): Promise<{ stages: Stage[]; ende
   ])
   const trackInfo = new Map(tracks.map(([id, info]) => [id, info as TrackInfo]))
   const electorate = issuance - inactive
-  const scan = await ongoingReferenda(network, [...trackInfo.values()], now)
+  const wanted = new Set([...trackInfo.keys()].filter((id) => trackRead(id, enabled)))
+  const also = linked === undefined ? [] : [linked]
+  const scan = await ongoingReferenda(network, [...trackInfo.values()], wanted, now, also)
 
   const stages = scan.ongoing.map(async ({ index, info: raw }): Promise<Stage | null> => {
     const info = raw as Ongoing & { tally: { ayes: bigint; nays: bigint; support: bigint } }
     const track = trackInfo.get(info.track)
-    if (!OPEN_TRACKS.has(info.track) || !track) return null
+    if (!(wanted.has(info.track) || index === linked) || !track) return null
     const bytes = await proposalBytes(info.proposal, (key) =>
       api.query.Preimage.PreimageFor.getValue(key),
     )
@@ -592,6 +633,7 @@ async function loadOpenStages(network: Network): Promise<{ stages: Stage[]; ende
     ended: scan.ended
       .filter((e) => e.at >= now - ENDED_DAY)
       .map((e) => ({ network, body: "open", now, ...e })),
+    tracks: tracks.map(([id, info]) => ({ body: "open", network, id, name: trackName(info.name) })),
   }
 }
 
@@ -609,6 +651,8 @@ interface FellowshipRead {
   stages: Stage[]
   /** The referenda that ended in the last 60 days. */
   ended: EndedRef[]
+  /** The Fellowship's tracks. */
+  tracks: TrackRef[]
 }
 
 async function loadFellowshipStages(skip: Network[]): Promise<FellowshipRead> {
@@ -651,7 +695,16 @@ async function loadFellowshipStages(skip: Network[]): Promise<FellowshipRead> {
       ? [{ network: "polkadot", body: "fellowship", index: keyArgs[0], now: block, ...end }]
       : []
   })
-  return { stages: (await Promise.all(stages)).filter((s) => s !== null), ended }
+  return {
+    stages: (await Promise.all(stages)).filter((s) => s !== null),
+    ended,
+    tracks: tracks.map(([id, info]) => ({
+      body: "fellowship",
+      network: "polkadot",
+      id,
+      name: trackName(info.name),
+    })),
+  }
 }
 
 /**
@@ -694,11 +747,15 @@ const PASSED_CHUNK = 8
 
 /**
  * Read a referendum that has ended as it was in the last block in which it was ongoing, when it
- * still held its call and tally. Null if it was on a track that the portal does not show, or was
- * not found ongoing. Fails if the node does not keep state that old. Calls on the networks in
- * `skip` are not decoded.
+ * still held its call and tally. Null if it was a public one on a track that is not read for the
+ * groups in `enabled`, or was not found ongoing. Fails if the node does not keep state that old.
+ * Calls on the networks in `skip` are not decoded.
  */
-export async function loadEndedStage(ref: EndedRef, skip: Network[] = []): Promise<Stage | null> {
+export async function loadEndedStage(
+  ref: EndedRef,
+  skip: Network[] = [],
+  enabled: Enabled = DEFAULT_GROUPS,
+): Promise<Stage | null> {
   if (ref.body === "fellowship") {
     const [tracks, last] = await Promise.all([
       collectivesApi().constants.FellowshipReferenda.Tracks(),
@@ -714,7 +771,7 @@ export async function loadEndedStage(ref: EndedRef, skip: Network[] = []): Promi
     lastOngoingPublic(ref.network, ref.index, ref.at, ref.now),
   ])
   const track = tracks.find(([id]) => id === last?.info.track)?.[1] as TrackInfo | undefined
-  if (!last || !track || !OPEN_TRACKS.has(last.info.track)) return null
+  if (!last || !track || !trackRead(last.info.track, enabled)) return null
   const chain = { id: NETWORKS[ref.network].assetHub }
   const call = last.bytes ? await decodeCall(chain, last.bytes) : null
   return endedStage({ ref, last, track, call })
@@ -958,17 +1015,27 @@ async function isWhitelisted(network: Network, hash: string): Promise<boolean | 
 }
 
 /**
- * Read every open Fellowship referendum and the public referenda on the shown tracks, decode
- * their calls, and join them into proposals. Fails if the Fellowship or Polkadot cannot be read;
- * a failure to read Kusama is reported in `unreachable`.
+ * Read every open Fellowship referendum and the public referenda on the tracks that are read for
+ * the groups in `enabled`, decode their calls, and join them into proposals. Fails if the
+ * Fellowship or Polkadot cannot be read; a failure to read Kusama is reported in `unreachable`.
  *
  * Polkadot is always read. `networks` says which others to read with it: Leaving Kusama out gives
  * a faster first result, with Kusama listed in `pending`.
  *
  * The Fellowship referenda that have passed are not read. Of a call that one of them
  * whitelisted, an active proposal says only that it is on the whitelist.
+ *
+ * `linked` is an anchor, such as "polkadot-1973", of a referendum that a link to the page names.
+ * A public one is read whatever its track, so that a link opens for a visitor who has the group
+ * of its track switched off.
  */
-export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<Snapshot> {
+export async function loadSnapshot(
+  networks: Network[] = NETWORK_IDS,
+  enabled: Enabled = DEFAULT_GROUPS,
+  linked: string | null = null,
+): Promise<Snapshot> {
+  const named = linkedPublic(linked) === null ? null : parseAnchor(linked ?? "")
+  const linkedOn = (network: Network) => (named?.where === network ? named.index : undefined)
   const pending = NETWORK_IDS.filter((n) => n !== "polkadot" && !networks.includes(n))
   const included = NETWORK_IDS.filter((n) => !pending.includes(n))
   const unreachable: Network[] = []
@@ -981,12 +1048,16 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
       // A network other than Polkadot that does not answer in time is reported as unreachable,
       // so that it cannot hold up the rest.
       (network === "polkadot"
-        ? loadOpenStages(network)
-        : orReject(loadOpenStages(network), NETWORK_DEADLINE_MS, "Timed out")
+        ? loadOpenStages(network, enabled, linkedOn(network))
+        : orReject(
+            loadOpenStages(network, enabled, linkedOn(network)),
+            NETWORK_DEADLINE_MS,
+            "Timed out",
+          )
       ).catch((e) => {
         if (network === "polkadot") throw e
         unreachable.push(network)
-        return { stages: [] as Stage[], ended: [] as EndedRef[] }
+        return { stages: [] as Stage[], ended: [] as EndedRef[], tracks: [] as TrackRef[] }
       }),
     ),
   ])
@@ -1071,6 +1142,9 @@ export async function loadSnapshot(networks: Network[] = NETWORK_IDS): Promise<S
     ended,
     unreachable,
     pending,
+    groups: enabled,
+    linked: linkedPublic(linked),
+    tracks: [...openByNetwork.flatMap((read) => read.tracks), ...fellowshipRead.tracks],
     loadedAt: Date.now(),
   }
 }

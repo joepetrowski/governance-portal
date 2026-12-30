@@ -1,4 +1,5 @@
-// Dev tool: Print the governance snapshot the UI renders. Run with `npx tsx scripts/snapshot.ts`.
+// Dev tool: Print the governance snapshot that the page reads for the switches that are on by
+// default, which holds more than it shows. Run with `npx tsx scripts/snapshot.ts`.
 import { loadFinished } from "../src/gov/finished"
 import { loadSnapshot } from "../src/gov/load"
 import { walk, chainLabel } from "../src/gov/decode"

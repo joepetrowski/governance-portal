@@ -1,5 +1,5 @@
-// The tracks of public referenda that the portal works with. A referendum is put on a track by the
-// origin that it is submitted with, so each track is listed with its origin.
+// The tracks of public referenda that the portal opens referenda on. A referendum is put on a
+// track by the origin that it is submitted with, so each track is listed with its origin.
 //
 // No runtime API, view function, or constant gives the origin of a track: The runtime maps one to
 // the other in code (`TracksInfo::track_for` in `governance/tracks.rs` of each Asset Hub runtime
@@ -8,7 +8,7 @@
 // `submissionTerms` in `release.ts`, which every referendum is built through, checks them against
 // the live runtime.
 
-/** A track of public referenda that the portal shows, and on which it can open a referendum. */
+/** A track of public referenda on which the portal can open a referendum. */
 export interface PublicTrack {
   /** ID of the track, as in the `Tracks` constant of `pallet-referenda`. */
   id: number
@@ -47,7 +47,7 @@ export const WHITELISTED_CALLER: PublicTrack = {
   dispatchedAs: "Root",
 }
 
-/** Every track that the portal works with, in the order of their IDs. */
+/** Every track that the portal can open a referendum on, in the order of their IDs. */
 export const PUBLIC_TRACKS: PublicTrack[] = [
   {
     id: 0,

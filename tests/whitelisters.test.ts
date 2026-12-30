@@ -34,6 +34,10 @@ vi.mock("../src/chains", async (original) => ({
       },
     },
   }),
+  // Of an Asset Hub, the tracks are read: here one that is in a group that is off at first.
+  assetHubApi: () => ({
+    constants: { Referenda: { Tracks: async () => [[33, { ...track, name: "medium_spender" }]] } },
+  }),
   getClient: () => ({ getFinalizedBlock: async () => ({ number: 10_184_756 }) }),
 }))
 
@@ -45,13 +49,21 @@ const lastOngoingFellowship = vi.fn(async (index: number) => {
   if (!state) throw new Error("The node does not keep state that old")
   return state
 })
+// Every ended public referendum was on the Medium Spender track in its last block.
+const lastOngoingPublic = vi.fn(async (): Promise<LastState> => ({
+  info: { ...ongoing({ ayes: 30n, nays: 70n, support: 100n }), track: 33 },
+  bytes: null,
+  voters: 1000n,
+}))
 vi.mock("../src/gov/history", async (original) => ({
   ...(await original<typeof import("../src/gov/history")>()),
   lastOngoingFellowship,
+  lastOngoingPublic,
 }))
 
 const { decodeCall } = await import("../src/gov/decode")
 const { loadFinished } = await import("../src/gov/finished")
+const { DEFAULT_GROUPS } = await import("../src/gov/groups")
 const { endedStage, makeProposal, passedWhitelisters, whitelistDispatch } =
   await import("../src/gov/load")
 
@@ -119,6 +131,9 @@ async function snapshot(): Promise<Snapshot> {
     ],
     unreachable: [],
     pending: [],
+    groups: DEFAULT_GROUPS,
+    linked: null,
+    tracks: [],
     loadedAt: 0,
   }
 }
@@ -195,5 +210,43 @@ describe("loadFinished, when a call of an active proposal is on the whitelist", 
     const finished = await loadFinished(await snapshot(), "fellowship-681")
     expect(indexes(finished)).toEqual([683, 681])
     expect(finished.every((p) => p.open === undefined)).toBe(true)
+  })
+})
+
+describe("loadFinished, of a public referendum on a track that is switched off", () => {
+  beforeEach(() => {
+    last.clear()
+    last.set(683, lastOf(fixtures.fellowship679))
+  })
+  // Public referendum 1900 was rejected an hour and a quarter ago.
+  const withEnded = async (): Promise<Snapshot> => {
+    const snap = await snapshot()
+    const rejected: EndedRef = {
+      network: "polkadot",
+      body: "open",
+      index: 1900,
+      outcome: "rejected",
+      at: 10_184_000,
+      now: 10_184_756,
+    }
+    return { ...snap, ended: [...snap.ended, rejected] }
+  }
+  const publicIndexes = (proposals: { open?: { index: number } }[]) =>
+    proposals.flatMap((p) => (p.open ? [p.open.index] : []))
+
+  it("leaves it out", async () => {
+    expect(publicIndexes(await loadFinished(await withEnded(), null))).toEqual([])
+    expect(publicIndexes(await loadFinished(await withEnded(), "fellowship-683"))).toEqual([])
+  })
+
+  it("gives it a card when a link names it", async () => {
+    const finished = await loadFinished(await withEnded(), "polkadot-1900")
+    expect(publicIndexes(finished)).toEqual([1900])
+    expect(finished.find((p) => p.open)?.open?.track).toBe("medium spender")
+  })
+
+  it("gives it a card when its group is on", async () => {
+    const snap = { ...(await withEnded()), groups: new Set(["treasury"] as const) }
+    expect(publicIndexes(await loadFinished(snap, null))).toEqual([1900])
   })
 })
