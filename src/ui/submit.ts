@@ -5,6 +5,7 @@ import { createContext } from "react"
 import type { FellowshipActor } from "../actor"
 import { type Network, NETWORKS } from "../chains"
 import { chainLabel } from "../gov/decode"
+import { trackRead } from "../gov/groups"
 import { type Proposal, type Snapshot, stageAnchor } from "../gov/load"
 import { openOn } from "../gov/propose"
 import { FELLOWSHIP_SUBMIT_RANK } from "../gov/release"
@@ -130,6 +131,13 @@ export function publicBlock(
     return (
       `Cannot tell whether this referendum is already open, because the referenda of ${name} ` +
       "are not read yet. Try again shortly."
+    )
+  // The referenda on a track whose group is switched off are read once a referendum is built on
+  // it, which takes a moment, or longer if the read fails. See `withProposed`.
+  if (!trackRead(track.id, snapshot.groups))
+    return (
+      "Cannot tell whether this referendum is already open until the referenda on the " +
+      `${track.label} track are read.`
     )
   if (status?.unread.includes(network))
     return `Unable to read the balance of the selected account on ${hub}. Try again shortly.`

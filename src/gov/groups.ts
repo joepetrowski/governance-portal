@@ -11,7 +11,7 @@
 import type { Network } from "../chains"
 import { isCallTo, walk } from "./decode"
 import type { Proposal, Stage } from "./load"
-import { PUBLIC_TRACKS, WHITELISTED_CALLER } from "./tracks"
+import { WHITELISTED_CALLER } from "./tracks"
 
 /** Who votes in a referendum: the Fellowship, or the token holders of a network. */
 export type Body = "fellowship" | "open"
@@ -180,9 +180,10 @@ export function trackShown(body: Body, trackId: number, enabled: Enabled): boole
 }
 
 /**
- * Whether the public referenda on a track are read. More is read than is shown: The panels that
- * open referenda check what is already open, so the tracks that they propose on are read whatever
- * is switched on.
+ * Whether the public referenda on a track are read. More is read than is shown: The wizard that
+ * proposes an upgrade checks what is already open on the Whitelisted Caller track, so that track
+ * is read whatever is switched on. The panel that proposes a call has the group of its track read
+ * when it builds. See `withProposed`.
  *
  * Only public tracks are left unread. The Fellowship's referenda all come in one read, and the
  * page needs them whatever is shown: A referendum that whitelists a call is paired with the
@@ -190,7 +191,24 @@ export function trackShown(body: Body, trackId: number, enabled: Enabled): boole
  * or retains that member.
  */
 export const trackRead = (trackId: number, enabled: Enabled): boolean =>
-  trackShown("open", trackId, enabled) || PUBLIC_TRACKS.some((track) => track.id === trackId)
+  trackShown("open", trackId, enabled) || trackId === WHITELISTED_CALLER.id
+
+/**
+ * The groups to read for a visitor who has the groups in `enabled` switched on and has built a
+ * referendum on each of the public tracks in `proposed`: those groups, and the group of each
+ * track that would not be read otherwise. A step that opens a referendum first checks that it is
+ * not open already, which takes the referenda on its track. The whole group is read, since the
+ * groups are what a read is asked for, and none of it is shown.
+ */
+export function withProposed(enabled: Enabled, proposed: Iterable<number>): Enabled {
+  const groups = new Set(enabled)
+  for (const trackId of proposed) {
+    // A track that is read in any case, as Whitelisted Caller is, takes no group.
+    const group = trackRead(trackId, groups) ? undefined : groupOf("open", trackId)
+    if (group) groups.add(group.id)
+  }
+  return groups
+}
 
 /**
  * The groups among `enabled` that decide what is read, which are those of the public, as text.

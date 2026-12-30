@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CHAINS, type Network, NETWORK_IDS, NETWORKS } from "./chains"
-import { covers, proposalShown } from "./gov/groups"
+import { covers, proposalShown, withProposed } from "./gov/groups"
 import { findByAnchor, linkedPublic, parseAnchor, type Proposal, proposalAnchor } from "./gov/load"
 import { type Fellowship, FellowshipContext } from "./actor"
 import { NamesContext } from "./names"
@@ -11,6 +11,7 @@ import { ActingFor } from "./ui/ActingFor"
 import { FlowPanel } from "./ui/FlowStatus"
 import { MemberBar } from "./ui/MemberBar"
 import { ProposalCard } from "./ui/ProposalCard"
+import { sharedCallFrom } from "./ui/callLink"
 import { ProposeCall } from "./ui/ProposeCall"
 import { ReleaseWizard } from "./ui/ReleaseWizard"
 import { SentProvider } from "./ui/SubmitStep"
@@ -42,7 +43,19 @@ import { useWallet } from "./wallet"
 export default function App() {
   const { enabled, toggle, setAll } = useTrackGroups()
   const anchor = useAnchor()
-  const { snapshot, error, refresh } = useSnapshot(enabled, anchor)
+  // The tracks that the panel for proposing a call has built a referendum on. The referenda on
+  // them are read from then on, though not shown, so that a step can tell whether its referendum
+  // is open already, and so that a referendum opened from the page is found in the list. A link
+  // to a call names the track that the panel builds on first, so the first read covers it.
+  const [proposed, setProposed] = useState<number[]>(() => {
+    const shared = sharedCallFrom(window.location.search)
+    return shared ? [shared.track.id] : []
+  })
+  const propose = useCallback(
+    (trackId: number) => setProposed((ids) => (ids.includes(trackId) ? ids : [...ids, trackId])),
+    [],
+  )
+  const { snapshot, error, refresh } = useSnapshot(withProposed(enabled, proposed), anchor)
   const wallet = useWallet()
   const statuses = useAccountStatuses(
     wallet.accounts.map((a) => a.address),
@@ -105,9 +118,9 @@ export default function App() {
   const setShown = (next: Network | "all") => setPicked({ shown: next, anchor })
   // Of the referenda that were read, one that an account of the wallet submitted, or a member
   // that it acts for, is shown though its track is switched off. Whoever opens a referendum from
-  // this page so finds it in the list, since the tracks that the page opens them on are always
-  // read. One on another track that is switched off is not read, and so not shown. The card that
-  // the address of the page links to is shown as well.
+  // this page so finds it in the list, since the track that it was built on is read for the rest
+  // of the visit. One on another track that is switched off is not read, and so not shown. The
+  // card that the address of the page links to is shown as well.
   const mine = [
     ...wallet.accounts.map((a) => a.address),
     ...fellowship.members.map((m) => m.status.address),
@@ -261,7 +274,13 @@ export default function App() {
               {snapshot && (
                 <SentProvider>
                   <ReleaseWizard snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
-                  <ProposeCall snapshot={snapshot} statuses={statuses} onSubmitted={refresh} />
+                  <ProposeCall
+                    snapshot={snapshot}
+                    statuses={statuses}
+                    enabled={enabled}
+                    onTrack={propose}
+                    onSubmitted={refresh}
+                  />
                 </SentProvider>
               )}
 

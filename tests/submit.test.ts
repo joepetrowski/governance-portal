@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { FellowshipActor } from "../src/actor"
-import { DEFAULT_GROUPS } from "../src/gov/groups"
+import { DEFAULT_GROUPS, withProposed } from "../src/gov/groups"
 import type { Proposal, Snapshot } from "../src/gov/load"
 import { PUBLIC_TRACKS, WHITELISTED_CALLER } from "../src/gov/tracks"
 import type { AccountStatus } from "../src/gov/votes"
@@ -103,6 +103,29 @@ describe("publicBlock", () => {
       "are not read yet",
     )
     expect(block({ snapshot: snapshot({ pending: ["kusama"] }) })).toBeNull()
+  })
+
+  it("does not conclude that it is not open while its track is not read", () => {
+    const treasurer = PUBLIC_TRACKS.find((t) => t.name === "treasurer")!
+    const on = (groups: Snapshot["groups"]) =>
+      publicBlock("polkadot", treasurer, undefined, snapshot({ groups }), status(), DOT)
+    expect(on(DEFAULT_GROUPS)).toBe(
+      "Cannot tell whether this referendum is already open until the referenda on the " +
+        "Treasurer track are read.",
+    )
+    // Read because its group is on, or because a referendum was built on it.
+    expect(on(new Set(["treasury"]))).toBeNull()
+    expect(on(withProposed(DEFAULT_GROUPS, [treasurer.id]))).toBeNull()
+    // A referendum that is known to be open says so, whatever was read.
+    const open = proposal({ open: { trackId: treasurer.id, index: 9 } })
+    expect(publicBlock("polkadot", treasurer, open, snapshot(), status(), DOT)).toBe(
+      "Already open as public referendum #9.",
+    )
+    // The wizard's track is read whatever is switched on.
+    expect(block({ snapshot: snapshot({ groups: new Set() }) })).toBeNull()
+    expect(
+      publicBlock("polkadot", ROOT, undefined, snapshot({ groups: new Set() }), status(), DOT),
+    ).toContain("until the referenda on the Root track are read")
   })
 
   it("says when the balance is unknown or too low for the submission deposit", () => {

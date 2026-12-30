@@ -31,9 +31,10 @@ const {
   trackShown,
   tracksOf,
   trackTitle,
+  withProposed,
 } = await import("../src/gov/groups")
 const { trackName } = await import("../src/gov/load")
-const { PUBLIC_TRACKS } = await import("../src/gov/tracks")
+const { PUBLIC_TRACKS, WHITELISTED_CALLER } = await import("../src/gov/tracks")
 
 const on = (...ids: TrackGroupId[]) => new Set(ids)
 const ALL = ALL_GROUPS
@@ -146,13 +147,35 @@ describe("trackShown and trackRead", () => {
     expect(trackRead(50, on())).toBe(true)
   })
 
-  it("read the tracks that the panels propose on, whatever is on", () => {
-    for (const track of PUBLIC_TRACKS) {
-      expect(trackRead(track.id, on()), track.name).toBe(true)
-      expect(trackRead(track.id, on("treasury")), track.name).toBe(true)
-    }
-    // Staking Admin is read for the panel, and shown only with its group.
-    expect(trackShown("open", 10, on("core"))).toBe(false)
+  it("read the track that the wizard proposes on, whatever is on", () => {
+    expect(trackRead(WHITELISTED_CALLER.id, on())).toBe(true)
+    expect(trackRead(WHITELISTED_CALLER.id, on("treasury"))).toBe(true)
+    // It is read for the wizard, and shown only with its group.
+    expect(trackShown("open", WHITELISTED_CALLER.id, on("treasury"))).toBe(false)
+    // No other track that a referendum can be built on is read until one is.
+    for (const track of PUBLIC_TRACKS)
+      expect(trackRead(track.id, on()), track.name).toBe(track === WHITELISTED_CALLER)
+  })
+
+  it("read the group of a track that a referendum was built on", () => {
+    expect([...withProposed(on("fellows"), [])]).toEqual(["fellows"])
+    expect([...withProposed(on("fellows"), [10, 14, 11])].sort()).toEqual([
+      "admin",
+      "fellows",
+      "treasury",
+    ])
+    // A track in no group is read in any case, and adds nothing. Neither does Whitelisted
+    // Caller, nor a track whose group is on.
+    expect([...withProposed(on(), [50])]).toEqual([])
+    expect([...withProposed(on(), [WHITELISTED_CALLER.id])]).toEqual([])
+    expect([...withProposed(on("admin"), [14])]).toEqual(["admin"])
+    expect([...withProposed(on(), [0])]).toEqual(["core"])
+    // Every track that a referendum can be built on is read once one is, and its group is not
+    // switched on by it.
+    const enabled = on("fellows")
+    for (const track of PUBLIC_TRACKS)
+      expect(trackRead(track.id, withProposed(enabled, [track.id])), track.name).toBe(true)
+    expect([...enabled]).toEqual(["fellows"])
   })
 
   it("read the other public tracks when their group is on", () => {

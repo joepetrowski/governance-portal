@@ -6,22 +6,25 @@ import { createRequire } from "node:module"
 import * as lib from "opengov"
 import { toHex } from "polkadot-api/utils"
 import { NETWORK_IDS } from "../src/chains"
+import { DEFAULT_GROUPS, withProposed } from "../src/gov/groups"
 import { loadSnapshot, makeProposal } from "../src/gov/load"
 import { buildProposal, existingProposal, parseCallHex } from "../src/gov/propose"
 import { fellowshipSubmitTx, publicSubmitTx } from "../src/gov/release"
-import { PUBLIC_TRACKS } from "../src/gov/tracks"
+import { PUBLIC_TRACKS, publicTracks } from "../src/gov/tracks"
 
 const require = createRequire(import.meta.url)
 await lib.default({ module_or_path: readFileSync(require.resolve("opengov/opengov_bg.wasm")) })
 
 const [networkArg, trackArg, callArg] = process.argv.slice(2)
 const network = NETWORK_IDS.find((n) => n === networkArg)
-const track = PUBLIC_TRACKS.find((t) => t.name === trackArg)
+const track = network && publicTracks(network).find((t) => t.name === trackArg)
 const bytes = parseCallHex(callArg ?? "")
 if (!network || !track || !bytes) {
+  // The tracks of the network that was named, or of any network if none was.
+  const tracks = network ? publicTracks(network) : PUBLIC_TRACKS
   console.error(
     `usage: npx tsx scripts/propose.ts <${NETWORK_IDS.join("|")}> ` +
-      `<${PUBLIC_TRACKS.map((t) => t.name).join("|")}> <call as hex>`,
+      `<${tracks.map((t) => t.name).join("|")}> <call as hex>`,
   )
   process.exit(1)
 }
@@ -34,7 +37,8 @@ console.log("call hash", built.proposal.hash)
 console.log("public preimage", built.calls.public_preimage_hash, built.calls.public_preimage_len)
 console.log("submission deposit", built.submissionDeposit)
 console.log("enacts after", built.enactsAfter, "blocks")
-const snapshot = await loadSnapshot()
+// The referenda on the track are read whatever is switched on by default, as on the page.
+const snapshot = await loadSnapshot(undefined, withProposed(DEFAULT_GROUPS, [track.id]))
 const existing = existingProposal(built, snapshot.proposals)
 console.log("already proposed:", existing ? `${existing.id} (${existing.title})` : "no")
 if (track.whitelisted) {
