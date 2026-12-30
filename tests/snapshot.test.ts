@@ -88,6 +88,7 @@ vi.mock("../src/chains", async (original) => ({
 }))
 
 const { loadSnapshot } = await import("../src/gov/load")
+const { withProposed } = await import("../src/gov/groups")
 const on = (...ids: TrackGroupId[]) => new Set(ids)
 
 /** The referenda of a snapshot, as "polkadot-3 on root", in the order of their indexes. */
@@ -111,7 +112,17 @@ beforeEach(() => {
   ]
   // Index 0 ended long ago, so that the scan stops there. The others are one to a track.
   fake.referenda = {
-    polkadot: [ended(1), open(0), open(2), open(10), open(11), open(14), open(33), open(50)],
+    polkadot: [
+      ended(1),
+      open(0),
+      open(2),
+      open(10),
+      open(11),
+      open(14),
+      open(33),
+      open(50),
+      open(1),
+    ],
     kusama: [ended(1), open(14)],
   }
   fake.reads = { polkadot: [], kusama: [] }
@@ -133,13 +144,12 @@ describe("loadSnapshot", () => {
     "fellowship-702 on kill switch responders",
   ]
 
-  it("reads the tracks of the panels and those in no group, whatever is on", async () => {
+  it("reads Whitelisted Caller and the tracks in no group, whatever is on", async () => {
     const snapshot = await loadSnapshot(undefined, on())
     expect(shownIn(snapshot)).toEqual([
       ...FELLOWSHIP,
-      "polkadot-1 on root",
-      "polkadot-3 on staking admin",
       "polkadot-7 on a new track",
+      "polkadot-8 on whitelisted caller",
     ])
     expect([...snapshot.groups]).toEqual([])
     expect(snapshot.linked).toBeNull()
@@ -174,6 +184,25 @@ describe("loadSnapshot", () => {
     expect(treasury).not.toContain("kusama-1 on general admin")
   })
 
+  it("reads the group of a track that a referendum was built on", async () => {
+    // Staking Admin and Treasurer, with every switch off.
+    const enabled = withProposed(on(), [10, 11])
+    const snapshot = await loadSnapshot(undefined, enabled)
+    expect([...snapshot.groups].sort()).toEqual(["admin", "treasury"])
+    expect(shownIn(snapshot)).toEqual(
+      expect.arrayContaining([
+        "polkadot-3 on staking admin",
+        "polkadot-4 on treasurer",
+        "polkadot-5 on general admin",
+        "kusama-1 on general admin",
+      ]),
+    )
+    expect(shownIn(snapshot)).not.toContain("polkadot-1 on root")
+    expect(shownIn(await loadSnapshot(undefined, withProposed(on(), [0])))).toContain(
+      "polkadot-1 on root",
+    )
+  })
+
   it("reads every Fellowship referendum, whatever is on", async () => {
     for (const enabled of [on(), on("fellows"), on("core", "admin", "treasury")])
       expect(shownIn(await loadSnapshot(undefined, enabled))).toEqual(
@@ -194,10 +223,10 @@ describe("loadSnapshot", () => {
   })
 
   it("reads a linked referendum that is older than where the scan stops", async () => {
-    // Of 200 referenda, all ended long ago but one on a track that is off and one on Root. The
-    // scan stops after the newest 64, so only a read of its own finds the linked one.
+    // Of 200 referenda, all ended long ago but one on a track that is off and one on Whitelisted
+    // Caller. The scan stops after the newest 64, so only a read of its own finds the linked one.
     fake.referenda.polkadot = Array.from({ length: 200 }, (_, index) =>
-      index === 5 ? open(33) : index === 190 ? open(0) : ended(1),
+      index === 5 ? open(33) : index === 190 ? open(1) : ended(1),
     )
     expect(shownIn(await loadSnapshot(undefined, on()))).not.toContain(
       "polkadot-5 on medium spender",
@@ -208,7 +237,10 @@ describe("loadSnapshot", () => {
     fake.reads.polkadot = []
     const snapshot = await loadSnapshot(undefined, on(), "polkadot-5")
     expect(shownIn(snapshot)).toEqual(
-      expect.arrayContaining(["polkadot-5 on medium spender", "polkadot-190 on root"]),
+      expect.arrayContaining([
+        "polkadot-5 on medium spender",
+        "polkadot-190 on whitelisted caller",
+      ]),
     )
     expect(fake.reads.polkadot).toHaveLength(65)
     expect(fake.reads.polkadot).toContain(5)
@@ -223,9 +255,8 @@ describe("loadSnapshot", () => {
       const snapshot = await loadSnapshot(undefined, on(), linked)
       expect(shownIn(snapshot), linked).toEqual([
         ...FELLOWSHIP,
-        "polkadot-1 on root",
-        "polkadot-3 on staking admin",
         "polkadot-7 on a new track",
+        "polkadot-8 on whitelisted caller",
       ])
     }
     expect((await loadSnapshot(undefined, on(), "fellowship-6")).linked).toBeNull()

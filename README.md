@@ -19,8 +19,8 @@ The portal:
   the keyboard is on it. A Fellowship referendum that whitelists a call shows with the
   Whitelisted Caller track, whether or not Fellows is on. The referendum that a link names shows
   whatever is switched on. So does one that an account of the wallet submitted, if it was read:
-  any of the Fellowship, and a public one on a track that the portal can propose on or that is
-  switched on.
+  any of the Fellowship, and a public one on the Whitelisted Caller track, on a track that is
+  switched on, or in the group of a track that a referendum was built on during the visit.
 - Lets an account act for a Fellowship member that has made it a proxy on Collectives. It votes,
   opens Fellowship referenda, and places their decision deposits for the member, with
   `Proxy.proxy`. Deposits come from the member's account, and fees from the account that signs.
@@ -54,11 +54,12 @@ The portal:
   [`opengov`](https://github.com/joepetrowski/opengov-cli). Runtimes that are in no release, such
   as a fix that should not be public before it is enacted, can be given as local files, which are
   read in the browser and not uploaded, or as hashes. A link to share carries the hashes.
-- Builds the referendum for any other call on the Root, Whitelisted Caller, or Staking Admin
-  track. The call is built elsewhere, such as in the PAPI console or Polkadot-JS Apps, and given
-  as its encoded call data. The portal shows it decoded before anything is signed. On the
-  Whitelisted Caller track, the Fellowship referendum that whitelists the call is built as well.
-  A link to share carries the call.
+- Builds the referendum for any other call on every track of public referenda, from Root to Big
+  Spender. Technical Maintenance and Prosperity Emergency are offered on Polkadot alone, since
+  Kusama has no such tracks. The call is built elsewhere, such as in the PAPI console or
+  Polkadot-JS Apps, and given as its encoded call data. The portal shows it decoded before
+  anything is signed. On the Whitelisted Caller track, the Fellowship referendum that whitelists
+  the call is built as well. A link to share carries the call.
 - Creates referenda, and gives a link to share for those that a user cannot create (e.g., if they
   are not a Fellow of sufficient rank).
 - Decodes proposals across all chains to show what each one does.
@@ -99,9 +100,14 @@ data itself or rely on API calls to third-party indexers. It uses GitHub's API t
 build artifacts. It hashes each Wasm blob and compares the hash to the release notes, but it does
 not build the blob from source.
 
-The switches decide which public tracks are read, not only which are shown. The tracks that the
-portal can propose on are read whatever is switched on, since the panels check what is already
-open, and so is every Fellowship referendum, which one read gives.
+The switches decide which public tracks are read, not only which are shown. Some things are read
+whatever is switched on: the Whitelisted Caller track, since the release wizard checks what is
+already open on it, a track that is in no group, the referendum that a link names, and every
+Fellowship referendum, which one read gives. When a referendum is built for a call on a track
+that is switched off, the group of that track is read for the rest of the visit, without being
+shown, so that the step can tell whether the referendum is open already. A referendum that is
+opened on such a track is listed for the rest of the visit, and later only while its group is
+switched on.
 
 To find the ongoing referenda, the portal reads from the newest down, and can usually stop early.
 When it cannot, it reads all of them once, and the browser then remembers the oldest one that is

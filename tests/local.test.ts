@@ -470,6 +470,12 @@ describe("buildUpgrade from local runtimes", () => {
     await expect(submissionTerms("kusama", stakingAdmin)).rejects.toThrow(
       /Kusama Asset Hub does not have the Staking Admin track under ID 10/,
     )
+    // A track that only Polkadot has is refused on Kusama, whose runtime has no track 16.
+    const maintenance = PUBLIC_TRACKS.find((track) => track.name === "technical_maintenance")!
+    live.tracks = [[10, { name: "staking_admin", min_enactment_period: 300 }]]
+    await expect(submissionTerms("kusama", maintenance)).rejects.toThrow(
+      /Kusama Asset Hub does not have the Technical Maintenance track under ID 16/,
+    )
   })
 
   it("refuses when the live runtime does not have the track as the portal knows it", async () => {

@@ -3,7 +3,7 @@
 
 import { type Network, NETWORK_IDS } from "../chains"
 import type { ProposalCalls } from "../gov/propose"
-import { PUBLIC_TRACKS, type PublicTrack } from "../gov/tracks"
+import { type PublicTrack, publicTracks } from "../gov/tracks"
 
 /**
  * The longest call that a link carries, in bytes. A link much longer than this may be cut short
@@ -38,13 +38,13 @@ export interface SharedCall {
 }
 
 /**
- * What the query of a page's address names, if it is a link to a call: a network, a track that
- * the portal works with, and a call.
+ * What the query of a page's address names, if it is a link to a call: a network, a track of
+ * that network that the portal works with, and a call.
  */
 export function sharedCallFrom(query: string): SharedCall | null {
   const params = new URLSearchParams(query)
   const network = NETWORK_IDS.find((n) => n === params.get("network"))
-  const track = PUBLIC_TRACKS.find((t) => t.name === params.get("track"))
+  const track = network && publicTracks(network).find((t) => t.name === params.get("track"))
   const call = params.get("call")
   return network && track && call !== null ? { network, track, call } : null
 }

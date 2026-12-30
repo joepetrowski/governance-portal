@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useState } from "react"
 import { useFellowship } from "../actor"
 import { type Network, NETWORK_IDS, NETWORKS, RELAY_BLOCK_MS } from "../chains"
 import { chainLabel } from "../gov/decode"
+import { type Enabled, groupOf, trackRead } from "../gov/groups"
 import { makeProposal, type Snapshot } from "../gov/load"
 import {
   type BuiltProposal,
@@ -12,7 +13,7 @@ import {
   recheckProposal,
 } from "../gov/propose"
 import { fellowshipSubmitTx, publicSubmitTx } from "../gov/release"
-import { PUBLIC_TRACKS, type PublicTrack } from "../gov/tracks"
+import { hasTrack, type PublicTrack, publicTracks } from "../gov/tracks"
 import type { AccountStatus } from "../gov/votes"
 import { errorMessage } from "../util"
 import { useWallet } from "../wallet"
@@ -51,6 +52,7 @@ function Built(props: {
   built: BuiltProposal
   /** Whether the call is the one that the link which opened the page gave. */
   fromLink: boolean
+  enabled: Enabled
   snapshot: Snapshot
   statuses: AccountStatus[]
   onSubmitted: () => void
@@ -75,6 +77,9 @@ function Built(props: {
   const rechecked = async () => recheckProposal(await loadOpengov(), built)
   const query = callShareQuery(built)
   const on = `on the ${track.label} track of ${NETWORKS[network].name}`
+  // The group whose switch is off, if the referenda on the track are read only because a
+  // referendum was built on it. That lasts for the visit.
+  const off = trackRead(track.id, props.enabled) ? undefined : groupOf("open", track.id)
 
   return (
     <div className="mt-4 border-t border-zinc-200 pt-4 dark:border-zinc-800">
@@ -176,6 +181,7 @@ function Built(props: {
             "can be placed. "
           : "Once submitted, the referendum appears in the list below, where its decision " +
             "deposit can be placed. "}
+        {off && `On a later visit it is listed only while ${off.label} is switched on. `}
         The call is dispatched {built.enactsAfter.toLocaleString("en-US")} blocks (
         {duration(built.enactsAfter, RELAY_BLOCK_MS)}) after the public referendum is approved.
         {track.whitelisted && ` ${DEFERRED_NOTE}`}
@@ -222,6 +228,17 @@ export function ProposeCall(props: {
   snapshot: Snapshot
   /** What is known of the accounts of the wallet. */
   statuses: AccountStatus[]
+  /**
+   * The groups of tracks that are switched on. A referendum that is opened on a track of another
+   * group is in the list only for the rest of the visit, which the panel says.
+   */
+  enabled: Enabled
+  /**
+   * Runs with the ID of a track when a build on it starts, so that the referenda on the track
+   * are read, among which one that is open already is looked for. It must be the same function
+   * from one render to the next: The call of a link is built again when it changes.
+   */
+  onTrack: (trackId: number) => void
   /** Runs when no more is to come of a submission. */
   onSubmitted: () => void
 }) {
@@ -234,6 +251,7 @@ export function ProposeCall(props: {
   const [linked] = useState(() => (shared ? parseCallHex(shared.call) : null))
   const [busy, setBusy] = useState(linked !== null)
   const [error, setError] = useState<string | null>(null)
+  const { onTrack } = props
 
   // Each build counts up, and so does each change to what is built from. A build that finishes
   // after either belongs to a form that is gone, and must not be shown as built from this one.
@@ -251,6 +269,7 @@ export function ProposeCall(props: {
     setResult(null)
     setError(null)
     setBusy(true)
+    onTrack(at.id)
     // The warning about a call from a link goes with the call, whatever it is built on.
     void run(on, at, bytes, linked !== null && toHex(bytes) === toHex(linked))
   }
@@ -263,8 +282,10 @@ export function ProposeCall(props: {
   }
 
   useEffect(() => {
-    if (shared && linked) void run(shared.network, shared.track, linked, true)
-  }, [shared, linked])
+    if (!shared || !linked) return
+    onTrack(shared.track.id)
+    void run(shared.network, shared.track, linked, true)
+  }, [shared, linked, onTrack])
 
   const bytes = parseCallHex(text)
   const referenda = track?.whitelisted ? "referenda" : "referendum"
@@ -298,6 +319,8 @@ export function ProposeCall(props: {
               className={choice(network === option)}
               onClick={() => {
                 setNetwork(option)
+                // A track that the other network lacks cannot stay chosen.
+                if (track && !hasTrack(option, track)) setTrack(null)
                 edited()
               }}
             >
@@ -306,22 +329,25 @@ export function ProposeCall(props: {
           ))}
         </div>
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-16 text-zinc-600 dark:text-zinc-400">Track</span>
-            {PUBLIC_TRACKS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={track === option}
-                className={choice(track === option)}
-                onClick={() => {
-                  setTrack(option)
-                  edited()
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
+          {/* The tracks take several lines, which begin under the first track. */}
+          <div className="flex items-baseline gap-2">
+            <span className="w-16 shrink-0 text-zinc-600 dark:text-zinc-400">Track</span>
+            <div className="flex flex-wrap gap-2">
+              {publicTracks(network).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={track === option}
+                  className={choice(track === option)}
+                  onClick={() => {
+                    setTrack(option)
+                    edited()
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
           </div>
           <p role="status" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
             {track ? trackNote(track) : "Choose the track to propose the call on."}
@@ -369,6 +395,7 @@ export function ProposeCall(props: {
           key={`${result.built.network}:${result.built.track.id}:${result.built.proposal.hash}`}
           built={result.built}
           fromLink={result.fromLink}
+          enabled={props.enabled}
           snapshot={props.snapshot}
           statuses={props.statuses}
           onSubmitted={props.onSubmitted}

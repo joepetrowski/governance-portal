@@ -19,7 +19,8 @@ const { existingProposal, openOn, parseCallHex, proposalCalls, recheckProposal }
   await import("../src/gov/propose")
 const { decodeCallData, encodeCallData } = await import("./offline")
 const { checkPublicCalls, ENACT_AFTER } = await import("../src/gov/release")
-const { PUBLIC_TRACKS, WHITELISTED_CALLER } = await import("../src/gov/tracks")
+const { hasTrack, PUBLIC_TRACKS, publicTracks, WHITELISTED_CALLER } =
+  await import("../src/gov/tracks")
 
 beforeAll(async () => {
   const require = createRequire(import.meta.url)
@@ -49,23 +50,90 @@ describe("parseCallHex", () => {
   })
 })
 
+/** The tracks of a network's public referenda in the bundled metadata, as IDs and names. */
+function bundledTracks(network: (typeof NETWORK_IDS)[number]): [number, string][] {
+  const chain = NETWORKS[network].assetHub
+  const metadata = unifyMetadata(decAnyMetadata(readFileSync(`.papi/metadata/${chain}.scale`)))
+  const constant = metadata.pallets
+    .find((pallet) => pallet.name === "Referenda")
+    ?.constants.find((c) => c.name === "Tracks")
+  expect(constant, chain).toBeDefined()
+  const tracks = getDynamicBuilder(getLookupFn(metadata))
+    .buildConstant("Referenda", "Tracks")
+    .dec(constant!.value) as [number, { name: string }][]
+  return tracks.map(([id, { name }]) => [id, trackName(name)])
+}
+
 describe("the tracks", () => {
-  it("are in the bundled metadata of both networks under their IDs and names", () => {
-    for (const network of NETWORK_IDS) {
-      const chain = NETWORKS[network].assetHub
-      const metadata = unifyMetadata(decAnyMetadata(readFileSync(`.papi/metadata/${chain}.scale`)))
-      const constant = metadata.pallets
-        .find((pallet) => pallet.name === "Referenda")
-        ?.constants.find((c) => c.name === "Tracks")
-      expect(constant, chain).toBeDefined()
-      const tracks = getDynamicBuilder(getLookupFn(metadata))
-        .buildConstant("Referenda", "Tracks")
-        .dec(constant!.value) as [number, { name: string }][]
-      for (const { id, name } of PUBLIC_TRACKS) {
-        const live = tracks.find(([liveId]) => liveId === id)
-        expect(live && trackName(live[1].name), `${chain} track ${id}`).toBe(trackName(name))
-      }
+  it("are every track in the bundled metadata of each network, by ID and name", () => {
+    for (const network of NETWORK_IDS)
+      expect(
+        publicTracks(network).map(({ id, name }) => [id, trackName(name)]),
+        network,
+      ).toEqual(bundledTracks(network))
+  })
+
+  it("are each of a network, and all but those of one network are of every network", () => {
+    expect(NETWORK_IDS.flatMap((network) => publicTracks(network))).toEqual(
+      expect.arrayContaining(PUBLIC_TRACKS),
+    )
+    expect(PUBLIC_TRACKS.filter((t) => t.only).map((t) => [t.name, t.only])).toEqual([
+      ["technical_maintenance", "polkadot"],
+      ["prosperity_emergency", "polkadot"],
+    ])
+    for (const on of PUBLIC_TRACKS) {
+      expect(hasTrack("polkadot", on), on.name).toBe(true)
+      expect(hasTrack("kusama", on), on.name).toBe(!on.only)
+      expect(publicTracks("kusama").includes(on), on.name).toBe(!on.only)
     }
+  })
+
+  it("are the tracks that the library builds a referendum for, and no others", () => {
+    for (const network of NETWORK_IDS) {
+      const built = bundledTracks(network).filter(([, name]) => {
+        try {
+          lib.referendum_calls({
+            proposal: fixtures.craftedTransfer,
+            network,
+            track: name.replaceAll(" ", ""),
+            dispatch: { after: ENACT_AFTER },
+            ...(name === "whitelisted caller" && network === "kusama"
+              ? { fellowship_on_polkadot: true }
+              : {}),
+          })
+          return true
+        } catch {
+          return false
+        }
+      })
+      expect(
+        built.map(([id]) => id),
+        network,
+      ).toEqual(publicTracks(network).map((t) => t.id))
+      // Each is named to the library as it was here.
+      for (const [id, name] of built)
+        expect(PUBLIC_TRACKS.find((t) => t.id === id)?.opengov).toBe(name.replaceAll(" ", ""))
+    }
+  })
+
+  it("are refused by the library on a network that lacks them", () => {
+    for (const network of NETWORK_IDS)
+      for (const on of PUBLIC_TRACKS.filter((t) => !publicTracks(network).includes(t)))
+        expect(
+          () =>
+            lib.referendum_calls({
+              proposal: fixtures.craftedTransfer,
+              network,
+              track: on.opengov,
+              dispatch: { after: ENACT_AFTER },
+            }),
+          `${network} ${on.name}`,
+        ).toThrow("Unsupported track")
+  })
+
+  it("are labeled as the chain names them", () => {
+    for (const { name, label } of PUBLIC_TRACKS)
+      expect(label.toLowerCase(), name).toBe(trackName(name))
   })
 
   it("have distinct IDs, names, and origins", () => {
@@ -78,42 +146,41 @@ describe("the tracks", () => {
 })
 
 describe("proposalCalls", () => {
-  it.each(NETWORK_IDS.flatMap((network) => PUBLIC_TRACKS.map((t) => [network, t] as const)))(
-    "builds the referenda of a call on %s, on the track %o",
-    async (network, on) => {
-      // The transfer has the same encoding on both Asset Hubs.
-      const built = await proposalCalls(lib, network, on, TRANSFER)
-      expect(built.proposal.encoded).toBe(fixtures.craftedTransfer)
-      expect(built.proposal.hash).toBe(blake2Hex(TRANSFER))
-      expect(built.tree.pallet).toBe("Balances")
-      const { calls } = built
-      if (on.whitelisted) {
-        // The public referendum dispatches the call through the whitelist, and the Fellowship
-        // whitelists its hash.
-        expect(calls.public_preimage_bytes.slice(6)).toBe(fixtures.craftedTransfer.slice(2))
-        expect(calls.whitelisted_call_hash).toBe(built.proposal.hash)
-        expect(calls.fellowship_referendum?.network).toBe("collectives-polkadot")
-      } else {
-        // The public referendum dispatches the call itself, and there is nothing else.
-        expect(calls.public_preimage_bytes).toBe(fixtures.craftedTransfer)
-        expect(calls.public_preimage_hash).toBe(built.proposal.hash)
-        expect(calls.fellowship_referendum).toBeNull()
-      }
-      // The submission names the origin of the track and no other.
-      const submit = await decodeCall(
-        { id: NETWORKS[network].assetHub },
-        fromHex(calls.public_referendum.encoded),
-      )
-      const args = submit.args as {
-        proposal_origin: { type: string; value: { type: string } }
-        enactment_moment: { type: string; value: number }
-      }
-      expect(`${submit.pallet}.${submit.name}`).toBe("Referenda.submit")
-      expect(args.proposal_origin.type).toBe(on.origin.type)
-      expect(args.proposal_origin.value.type).toBe(on.origin.value)
-      expect(args.enactment_moment).toEqual({ type: "After", value: ENACT_AFTER })
-    },
-  )
+  it.each(
+    NETWORK_IDS.flatMap((network) => publicTracks(network).map((t) => [network, t] as const)),
+  )("builds the referenda of a call on %s, on the track %o", async (network, on) => {
+    // The transfer has the same encoding on both Asset Hubs.
+    const built = await proposalCalls(lib, network, on, TRANSFER)
+    expect(built.proposal.encoded).toBe(fixtures.craftedTransfer)
+    expect(built.proposal.hash).toBe(blake2Hex(TRANSFER))
+    expect(built.tree.pallet).toBe("Balances")
+    const { calls } = built
+    if (on.whitelisted) {
+      // The public referendum dispatches the call through the whitelist, and the Fellowship
+      // whitelists its hash.
+      expect(calls.public_preimage_bytes.slice(6)).toBe(fixtures.craftedTransfer.slice(2))
+      expect(calls.whitelisted_call_hash).toBe(built.proposal.hash)
+      expect(calls.fellowship_referendum?.network).toBe("collectives-polkadot")
+    } else {
+      // The public referendum dispatches the call itself, and there is nothing else.
+      expect(calls.public_preimage_bytes).toBe(fixtures.craftedTransfer)
+      expect(calls.public_preimage_hash).toBe(built.proposal.hash)
+      expect(calls.fellowship_referendum).toBeNull()
+    }
+    // The submission names the origin of the track and no other.
+    const submit = await decodeCall(
+      { id: NETWORKS[network].assetHub },
+      fromHex(calls.public_referendum.encoded),
+    )
+    const args = submit.args as {
+      proposal_origin: { type: string; value: { type: string } }
+      enactment_moment: { type: string; value: number }
+    }
+    expect(`${submit.pallet}.${submit.name}`).toBe("Referenda.submit")
+    expect(args.proposal_origin.type).toBe(on.origin.type)
+    expect(args.proposal_origin.value.type).toBe(on.origin.value)
+    expect(args.enactment_moment).toEqual({ type: "After", value: ENACT_AFTER })
+  })
 
   it("builds the referenda of a call that sends to another chain", async () => {
     // The bytes are a view of part of a buffer, of which only the part in view is the call.
@@ -195,6 +262,21 @@ describe("proposalCalls", () => {
     await expect(proposalCalls(onRoot, "polkadot", WHITELISTED_CALLER, TRANSFER)).rejects.toThrow(
       "does not whitelist the proposal",
     )
+  })
+
+  it("refuses referenda on a track that the network lacks", async () => {
+    for (const on of PUBLIC_TRACKS.filter((t) => !hasTrack("kusama", t))) {
+      await expect(proposalCalls(lib, "kusama", on, TRANSFER), on.name).rejects.toThrow(
+        "Unsupported track",
+      )
+      // Nor does a library that builds them on a track that the network has get them through.
+      const onAnother = answering((asked) =>
+        lib.referendum_calls({ ...asked, track: "stakingadmin" }),
+      )
+      await expect(proposalCalls(onAnother, "kusama", on, TRANSFER), on.name).rejects.toThrow(
+        "does not decode as expected",
+      )
+    }
   })
 
   it("refuses referenda that the library built for the other network", async () => {
