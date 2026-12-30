@@ -18,6 +18,13 @@ import {
 } from "../chains"
 import { formatBalance, formatList } from "../ui/format"
 import { type Curve, delay, threshold } from "./curves"
+import {
+  decisionTitle,
+  type Evidence,
+  loadEvidence,
+  type MemberDecision,
+  memberDecision,
+} from "./decision"
 import { knownFloor, rememberFloor } from "./floors"
 import { DEFAULT_GROUPS, type Enabled, trackRead, type TrackRef } from "./groups"
 import {
@@ -166,6 +173,18 @@ export interface Proposal {
   undecoded: string[]
   /** The call that will actually execute, for display. */
   call: CallNode | null
+  /**
+   * What the proposal decides about a member of the Fellowship, when it is a Fellowship
+   * referendum that only retains or promotes one. The title says so. See `memberDecision`.
+   */
+  decision?: MemberDecision
+  /**
+   * The evidence that the member of `decision` has on record, in an active proposal. Null if the
+   * member has none. Not set if it was not read: in a finished proposal, for which it is not read
+   * since the chain drops the evidence when it retains or promotes the member, or when the read
+   * failed.
+   */
+  evidence?: Evidence | null
 }
 
 /**
@@ -983,11 +1002,15 @@ export function makeProposal(parts: {
       ? effects(parts.call).filter((n) => !isUpgrade(n) && !n.undecoded).length
       : 0
   const others = otherEffects === 1 ? "1 Other Call" : `${otherEffects} Other Calls`
+  // A Fellowship referendum that stands alone may decide on a member, and nothing else. The
+  // decision is set only where the title is made from it, so that the two cannot disagree.
+  const alone = !parts.open && !parts.whitelist && !parts.fallbackTitle && upgrades.length === 0
+  const decision = (alone && memberDecision(parts.fellowship ?? parts.endedFellowship)) || undefined
   const upgraded = chains.length === 1 ? chainInTitle(chains[0] ?? "") : `${chains.length} Chains`
   const title =
     upgrades.length > 0
       ? `Runtime Upgrade of ${upgraded}` + (otherEffects > 0 ? ` and ${others}` : "")
-      : (parts.fallbackTitle ?? describeCall(parts.call))
+      : (parts.fallbackTitle ?? (decision ? decisionTitle(decision) : describeCall(parts.call)))
   return {
     id: [
       parts.open && `${parts.network}-open-${parts.open.index}`,
@@ -1008,7 +1031,25 @@ export function makeProposal(parts: {
     otherEffects,
     undecoded,
     call: parts.call,
+    ...(decision ? { decision } : {}),
   }
+}
+
+/** How long the evidence of members may take to read before the snapshot goes without it. */
+const EVIDENCE_DEADLINE_MS = 10_000
+
+/**
+ * Give each active proposal that decides on a member the evidence that the member has on record.
+ * The evidence helps a voter and decides nothing on the page, so a read that fails or takes too
+ * long leaves it out.
+ */
+async function addEvidence(proposals: Proposal[]): Promise<void> {
+  const deciding = proposals.filter((p) => p.decision && p.fellowship)
+  const found = await orNothing(
+    loadEvidence(deciding.map((p) => p.decision!.who)),
+    EVIDENCE_DEADLINE_MS,
+  )
+  if (found) deciding.forEach((proposal, i) => (proposal.evidence = found[i] ?? null))
 }
 
 /** How long a network other than Polkadot may take to answer before it counts as unreachable. */
@@ -1159,6 +1200,7 @@ export async function loadSnapshot(
   const rank = { upgrade: 0, whitelist: 1, other: 2 }
   const newest = (p: Proposal) => p.open?.index ?? p.fellowship?.index ?? 0
   proposals.sort((a, b) => rank[a.kind] - rank[b.kind] || newest(b) - newest(a))
+  await addEvidence(proposals)
   const ended = [...openByNetwork.flatMap((read) => read.ended), ...fellowshipRead.ended]
   return {
     proposals,

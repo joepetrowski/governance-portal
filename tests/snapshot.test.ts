@@ -4,6 +4,7 @@
 import { fromHex } from "polkadot-api/utils"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { TrackGroupId } from "../src/gov/groups"
+import { encodeCallData } from "./offline"
 
 const WHO = "15DCWHQknBjc5YPFoVj8Pn2KoqrqYywJJ95BYNYJ4Fj3NLqz"
 // `System.remark` with one byte, which the first pallet and call of each chain are.
@@ -21,11 +22,11 @@ const track = (name: string) => ({
   min_approval: linear(1e9, 5e8),
   min_support: linear(5e8, 0),
 })
-const ongoing = (trackId: number, tally: object) => ({
+const ongoing = (trackId: number, tally: object, call = REMARK) => ({
   type: "Ongoing",
   value: {
     track: trackId,
-    proposal: { type: "Inline" as const, value: REMARK },
+    proposal: { type: "Inline" as const, value: call },
     submitted: NOW - 1_000,
     submission_deposit: { who: WHO },
     decision_deposit: undefined,
@@ -47,6 +48,10 @@ const fake = vi.hoisted(() => ({
   fellowshipTracks: [] as [number, object][],
   /** The indexes of the public referenda that were read, by network. */
   reads: {} as Record<string, number[]>,
+  /** Reads the evidence of the members with the given addresses, as the chain gives it. */
+  evidence: async (_members: string[]): Promise<unknown[]> => {
+    throw new Error("No evidence was to be read")
+  },
 }))
 
 vi.mock("../src/chains", async (original) => ({
@@ -83,6 +88,11 @@ vi.mock("../src/chains", async (original) => ({
     query: {
       FellowshipReferenda: { ReferendumInfoFor: { getEntries: async () => fake.fellowship } },
       FellowshipCollective: { MemberCount: { getEntries: async () => [] } },
+      FellowshipCore: {
+        MemberEvidence: {
+          getValues: (keys: [string][]) => fake.evidence(keys.map(([who]) => who)),
+        },
+      },
     },
   }),
 }))
@@ -167,6 +177,104 @@ describe("loadSnapshot", () => {
       name: "promote to II Dan",
     })
     expect(snapshot.tracks).toHaveLength(8 + 8 + 3)
+  })
+
+  describe("of a referendum that promotes a member", () => {
+    const EVIDENCE = new TextEncoder().encode("An argument")
+    const promote = (rank: number) =>
+      encodeCallData("collectives", {
+        type: "FellowshipCore",
+        value: { type: "promote", value: { who: WHO, to_rank: rank } },
+      })
+    const promotion = async () =>
+      (await loadSnapshot(undefined, on())).proposals.find((p) => p.fellowship?.index === 701)!
+
+    beforeEach(() => {
+      fake.fellowship[1].value = ongoing(22, { bare_ayes: 1, ayes: 1, nays: 0 }, promote(2))
+    })
+
+    it("says what it decides, and reads the evidence of its member", async () => {
+      const asked: string[][] = []
+      fake.evidence = async (members) => {
+        asked.push(members)
+        return [[{ type: "Promotion" }, EVIDENCE]]
+      }
+      const proposal = await promotion()
+      expect(proposal.title).toBe(`Promote ${WHO} to Rank II`)
+      expect(proposal.decision).toEqual({ kind: "promote", who: WHO, rank: 2 })
+      expect(proposal.evidence).toEqual({ wish: "Promotion", bytes: EVIDENCE })
+      // The evidence is read once, for the one referendum that decides on a member.
+      expect(asked).toEqual([[WHO]])
+    })
+
+    it("gives each of two referenda the evidence of its own member", async () => {
+      const OTHER = "16JskuojL6mSp6HNcjiHYa9jqksWbLD8L9YGWU1ppiPWQ9sa"
+      const retain = encodeCallData("collectives", {
+        type: "FellowshipCore",
+        value: { type: "approve", value: { who: OTHER, at_rank: 1 } },
+      })
+      fake.fellowshipTracks.push([11, track("retain at I Dan")])
+      fake.fellowship.push({
+        keyArgs: [703],
+        value: ongoing(11, { bare_ayes: 1, ayes: 1, nays: 0 }, retain),
+      })
+      const OTHERS = new TextEncoder().encode("Another argument")
+      const record: Record<string, unknown> = {
+        [WHO]: [{ type: "Promotion" }, EVIDENCE],
+        [OTHER]: [{ type: "Retention" }, OTHERS],
+      }
+      fake.evidence = async (members) => members.map((member) => record[member])
+      const { proposals } = await loadSnapshot(undefined, on())
+      const of = (index: number) => proposals.find((p) => p.fellowship?.index === index)!
+      expect(of(701).decision?.who).toBe(WHO)
+      expect(of(701).evidence).toEqual({ wish: "Promotion", bytes: EVIDENCE })
+      expect(of(703).decision).toEqual({ kind: "retain", who: OTHER, rank: 1 })
+      expect(of(703).evidence).toEqual({ wish: "Retention", bytes: OTHERS })
+      // A referendum that decides on no member has none.
+      expect("evidence" in of(700)).toBe(false)
+    })
+
+    it("goes without the evidence when the read does not come back", async () => {
+      vi.useFakeTimers()
+      try {
+        fake.evidence = () => new Promise(() => {})
+        const loading = promotion()
+        await vi.advanceTimersByTimeAsync(60_000)
+        const proposal = await loading
+        expect(proposal.decision).toEqual({ kind: "promote", who: WHO, rank: 2 })
+        expect("evidence" in proposal).toBe(false)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("says that the member has no evidence on record", async () => {
+      fake.evidence = async () => [undefined]
+      expect((await promotion()).evidence).toBeNull()
+    })
+
+    it("goes without the evidence when it cannot be read", async () => {
+      fake.evidence = async () => {
+        throw new Error("Unreachable")
+      }
+      const proposal = await promotion()
+      expect(proposal.decision).toEqual({ kind: "promote", who: WHO, rank: 2 })
+      expect("evidence" in proposal).toBe(false)
+    })
+
+    it("reads no evidence when the track may not promote to the rank", async () => {
+      fake.fellowship[1].value = ongoing(22, { bare_ayes: 1, ayes: 1, nays: 0 }, promote(3))
+      let reads = 0
+      fake.evidence = async () => {
+        reads += 1
+        return [[{ type: "Promotion" }, EVIDENCE]]
+      }
+      const proposal = await promotion()
+      expect(proposal.title).toBe("`FellowshipCore.promote` on Collectives")
+      expect(proposal.decision).toBeUndefined()
+      expect("evidence" in proposal).toBe(false)
+      expect(reads).toBe(0)
+    })
   })
 
   it("reads the tracks of each group that is on", async () => {
