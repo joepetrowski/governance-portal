@@ -123,8 +123,8 @@ Look hardest at these, and ask the maintainer before approving a change to any o
   `src/gov/member.ts`), the release wizard and the local runtimes it takes (`src/gov/local.ts`),
   the panel for proposing a call and the tracks it knows (`src/gov/propose.ts`,
   `src/gov/tracks.ts`, `src/ui/ProposeCall.tsx`), the step that both panels submit from
-  (`src/ui/SubmitStep.tsx`, `src/ui/submit.ts`), and `src/ui/opengov.ts`. The call that is signed
-  must match what the page shows.
+  (`src/ui/SubmitStep.tsx`, `src/ui/submit.ts`), `src/ui/opengov.ts`, and the salary panel
+  (`src/ui/SalaryPanel.tsx`). The call that is signed must match what the page shows.
 - **Signed messages:** `src/gov/subsquare.ts` and `src/ui/SubsquareEditor.tsx`. The message that
   the wallet signs must be the one that the page shows, and must name the referendum that the
   chain has.

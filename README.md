@@ -31,9 +31,11 @@ The portal:
   demoted, flagged from a month before, and when it can next be promoted. From there the member
   chooses to ask for retention or promotion, and puts forward as evidence the link to the pull
   request of `polkadot-fellows/Evaluations` that argues for it. A member of rank 3 or higher can
-  also open the referendum that decides it. The member also sets its salary to active or passive,
-  and joins the payroll, registers, and claims its salary. A proxy of a member can do the same
-  for it, as far as its kind of proxy permits.
+  also open the referendum that decides it. A proxy of a member can do the same for it, as far
+  as its kind of proxy permits.
+- Shows a Fellowship member its salary in a panel of its own. There the member joins the
+  payroll, registers, and claims its salary, and sets its salary to active or passive. A proxy of
+  a member can do the same for it, as far as its kind of proxy permits.
 - Titles a Fellowship referendum that only retains or promotes a member by what it decides, such
   as "Retain Alice at Rank I", with the member by its identity on Polkadot. It does so only when
   the call is `FellowshipCore.approve`, `promote`, or `promote_fast` itself, on a track whose
@@ -85,14 +87,16 @@ when pertinent to evaluating a proposal.
 The page has up to three columns. The first holds the switches of the tracks. The second is about
 the network: the release wizard, the panel for proposing a call, approved upgrades, and the
 referenda. The third is there once a wallet is connected, and is about its accounts: Fellowship
-membership and account cleanup. The columns beside the network stay in view while the referenda
-scroll. The switches have their column from 1,280 pixels without a wallet and from 1,536 pixels
-with one, and are otherwise in a panel above the referenda. A window narrower than 1,280 pixels
-has one column, with the accounts above the network. There, the panels of the accounts are folded
-to a line each that says what needs attention, so that the referenda stay near the top.
-The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The
-release wizard and the panel for proposing a call are folded at any width, unless a link opened
-them. A submission that is under way is listed under "Your submissions" while its panel is folded.
+membership, Fellowship salary, and account cleanup. The columns beside the network stay in view
+while the referenda scroll. The switches have their column from 1,280 pixels without a wallet and
+from 1,536 pixels with one, and are otherwise in a panel above the referenda. A window narrower than
+1,280 pixels has one column, with the accounts above the network. There, the panels of the accounts
+are folded to a line each that says what needs attention, so that the referenda stay near the top.
+The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The salary
+panel is unfolded only where the accounts have a column, and only while the member has a step to
+take, such as a claim. The release wizard and the panel for proposing a call are folded at any
+width, unless a link opened them. A submission that is under way is listed under "Your submissions"
+while its panel is folded.
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
