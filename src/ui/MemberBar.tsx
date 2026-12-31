@@ -533,7 +533,7 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
           </>
         )}
       </Fold>
-      <SalaryPanel {...shared} asset={asset} />
+      <SalaryPanel {...shared} asset={asset} snapshot={snapshot} />
     </>
   )
 }

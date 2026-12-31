@@ -1,4 +1,6 @@
+import { type ComponentProps, useContext, useEffect, useState } from "react"
 import type { FellowshipActor } from "../actor"
+import type { Snapshot } from "../gov/load"
 import {
   collectivesTime,
   type Member,
@@ -15,7 +17,9 @@ import { asMember } from "../gov/proxy"
 import { useWide } from "../useWide"
 import type { Account } from "../wallet"
 import { AccountName } from "./AccountName"
+import type { SalaryHoldings } from "./ConvertSalary"
 import { Fold } from "./Fold"
+import { FoldedContext } from "./folded"
 import { formatDateTime, formatUnits, relativeTime } from "./format"
 import { NotPermitted } from "./NotPermitted"
 import { choice, useSubmit } from "./tx"
@@ -173,18 +177,59 @@ function ActiveChoice(props: {
   )
 }
 
+/**
+ * What the member's account holds on Asset Hub, and the conversion of it. The code for both is
+ * loaded only once the panel that this is in has been unfolded, so that it is no part of what
+ * every visit loads. It then stays, also while the panel is folded, so that a conversion that is
+ * under way keeps its state.
+ */
+function Holdings(props: ComponentProps<typeof SalaryHoldings>) {
+  const folded = useContext(FoldedContext)
+  const [Loaded, setLoaded] = useState<typeof SalaryHoldings | null>(null)
+  const [failed, setFailed] = useState(false)
+  const wanted = !folded && Loaded === null
+  useEffect(() => {
+    if (!wanted) return
+    let canceled = false
+    import("./ConvertSalary").then(
+      (module) => {
+        if (!canceled) setLoaded(() => module.SalaryHoldings)
+      },
+      // The file is gone once a newer version of the page is published.
+      () => {
+        if (!canceled) setFailed(true)
+      },
+    )
+    return () => {
+      canceled = true
+    }
+  }, [wanted])
+  if (Loaded) return <Loaded {...props} />
+  return (
+    <div>
+      <h3 className="text-sm font-semibold">Account&apos;s assets</h3>
+      <p className={`mt-1 text-sm ${muted}`}>
+        {failed
+          ? "This part of the page could not be loaded. Reload the page to try again."
+          : "Reading the balances…"}
+      </p>
+    </div>
+  )
+}
+
 /** The steps of the salary that the member takes itself, and that the panel unfolds for. */
 const OWN_STEPS: SalaryStep["type"][] = ["induct", "register", "payout", "checkPayment"]
 
 /**
  * The salary of the Fellowship member that the selected account acts as: the step that the
- * member can take in the current cycle, and its level. Renders nothing for a member that has no
- * salary: one that the core pallet does not track, or a candidate before the payroll has
- * started.
+ * member can take in the current cycle, its level, and what its account holds on Asset Hub of
+ * the assets that salaries are paid in, with the conversion to DOT. Renders nothing for a member
+ * that has no salary: one that the core pallet does not track, or a candidate before the payroll
+ * has started.
  *
  * The panel is unfolded while the member has a step to take, in a window that is wide enough for
  * it to stand beside the referenda. Otherwise it is folded to a line that says where the salary
- * is.
+ * is. What the account holds is read only once the panel is unfolded.
  */
 export function SalaryPanel(props: {
   /** The member whose salary it is. */
@@ -197,10 +242,12 @@ export function SalaryPanel(props: {
   actor: FellowshipActor
   /** What the account may do as the member, or null while that is not known. */
   permitted: Set<MemberAction> | null
+  /** The state of the chains, which the balances are read again with. */
+  snapshot: Snapshot | null
   /** Called once a transaction of the panel is finalized. */
   onChanged: () => void
 }) {
-  const { member, asset, actor, permitted, ...rest } = props
+  const { member, asset, actor, permitted, snapshot, ...rest } = props
   const wide = useWide()
   const step = member.salary && salaryStep(member.salary, salaryOf(member), member.collectivesNow)
   if (!member.tracked || !((member.salary && step) || member.rank > 0)) return null
@@ -266,6 +313,14 @@ export function SalaryPanel(props: {
       <div className="space-y-3">
         {member.salary && step && <SalaryLine {...shared} step={step} />}
         {member.rank > 0 && <ActiveChoice {...shared} />}
+      </div>
+      <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+        <Holdings
+          address={member.address}
+          account={props.account}
+          own={actor.proxy === null}
+          snapshot={snapshot}
+        />
       </div>
     </Fold>
   )

@@ -334,9 +334,30 @@ export function firstBlockWatch(change: () => void, wait = FIRST_BLOCK_MS) {
   }
 }
 
-const clients = new Map<ChainId, PolkadotClient>()
+/**
+ * Hydration, a parachain of Polkadot that is not one of its system chains, and so is not in
+ * `CHAINS`: Nothing of governance is read from it, and no upgrade is proposed for it. The portal
+ * asks it only what a conversion of the Fellowship's salary would give, and connects to it only
+ * when a member asks for that. See `src/gov/convert.ts`.
+ */
+export const HYDRATION = {
+  /** Display name. */
+  name: "Hydration",
+  /** Its parachain ID. */
+  paraId: 2034,
+  /**
+   * Public RPC endpoints, in order of preference. As for the chains of `CHAINS`, each provider
+   * must be allowed by the content security policy in `netlify.toml`.
+   */
+  rpcs: ["wss://hydration-rpc.n.dwellir.com", "wss://rpc.hydradx.cloud"],
+}
+
+/** What a client is kept under: a chain of `CHAINS`, or Hydration. */
+type ClientId = ChainId | "hydration"
+
+const clients = new Map<ClientId, PolkadotClient>()
 // What ends the watch for the first block of each client.
-const watches = new Map<ChainId, () => void>()
+const watches = new Map<ClientId, () => void>()
 let suspended = false
 
 /**
@@ -344,11 +365,14 @@ let suspended = false
  * connections are closed until `resumeClients`.
  */
 export function getClient(chain: ChainId): PolkadotClient {
+  return clientOf(chain, CHAINS[chain])
+}
+
+function clientOf(chain: ClientId, { rpcs, name }: { rpcs: string[]; name: string }) {
   // Work that was under way when the connections were closed must not open them again.
   if (suspended) throw new Error("Disconnected while the page is in the background")
   let client = clients.get(chain)
   if (!client) {
-    const { rpcs, name } = CHAINS[chain]
     if (rpcs.length === 0) throw new Error(`No RPC endpoint configured for ${name}`)
     // A connection that sends no block is given up for the next endpoint, or for another
     // connection to the only one, which may reach another node.
@@ -468,6 +492,17 @@ export const peopleApi = (network: Network) =>
 
 /** Typed API of Collectives, which hosts the Fellowship and its referenda. */
 export const collectivesApi = () => getClient("collectives").getTypedApi(collectives)
+
+/**
+ * API of Hydration, for the runtime API that says what it would do with an XCM message.
+ *
+ * The untyped API is used on purpose. Descriptors of Hydration would add about 43 kilobytes,
+ * compressed, to what every visit loads, for a chain that few visitors ever ask anything of.
+ * Without them, the client reads the metadata from Hydration itself, when it is first asked.
+ * What is sent is still encoded against that metadata, and what comes back must be checked by
+ * whoever asks.
+ */
+export const hydrationApi = () => clientOf("hydration", HYDRATION).getUnsafeApi()
 
 /** Give up on a chain that does not answer, so that it cannot stall everything else. */
 const withTimeout = <T>(promise: Promise<T>, chainName: string): Promise<T> =>

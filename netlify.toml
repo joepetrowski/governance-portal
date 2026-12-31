@@ -22,7 +22,8 @@
         https://polkadot-api.subsquare.io https://kusama-api.subsquare.io \
         https://collectives-api.subsquare.io \
         wss://*.polkadot.io wss://*.dwellir.com wss://*.luckyfriday.io \
-        wss://*.onfinality.io wss://kusama.api.encointer.org wss://spectrum-03.simplystaking.xyz; \
+        wss://*.onfinality.io wss://kusama.api.encointer.org wss://spectrum-03.simplystaking.xyz \
+        wss://rpc.hydradx.cloud; \
       object-src 'none'; \
       base-uri 'self'; \
       form-action 'self'; \
