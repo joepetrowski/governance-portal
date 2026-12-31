@@ -90,10 +90,14 @@ describe("the groups", () => {
 
   it("hold every Fellowship track in the bundled metadata, as expected", () => {
     const tracks = bundledTracks("collectives", "FellowshipReferenda")
-    expect(tracks.length).toBe(24)
+    expect(tracks.length).toBe(27)
     for (const [id, name] of tracks) {
-      const managed = /^(retain at|promote to|fast promote to) /.test(name)
-      expect(groupOf("fellowship", id)?.id, `${id} ${name}`).toBe(managed ? "members" : "fellows")
+      const expected = /^(retain at|promote to|fast promote to) /.test(name)
+        ? "members"
+        : /^kill switch /.test(name)
+          ? "killSwitch"
+          : "fellows"
+      expect(groupOf("fellowship", id)?.id, `${id} ${name}`).toBe(expected)
     }
     const ranks = tracks.filter(([id]) => groupOf("fellowship", id)?.id === "fellows")
     expect(ranks.map(([, name]) => name)).toEqual(
@@ -116,9 +120,13 @@ describe("the groups", () => {
     expect(groupOf("open", 11)?.id).toBe("treasury")
   })
 
-  it("have a group for the kill switch tracks, which the bundled metadata lacks", () => {
-    // Runtime 2.8.0 adds tracks 41 to 43 to the Fellowship (`fellowship/tracks.rs`).
-    for (const id of [41, 42, 43]) expect(groupOf("fellowship", id)?.id).toBe("killSwitch")
+  it("have a group for the kill switch tracks, and for no track beside them", () => {
+    // Runtime 2.8.0 added tracks 41 to 43 to the Fellowship (`fellowship/tracks.rs`).
+    const names = new Map(bundledTracks("collectives", "FellowshipReferenda"))
+    for (const id of [41, 42, 43]) {
+      expect(groupOf("fellowship", id)?.id).toBe("killSwitch")
+      expect(names.get(id), `track ${id}`).toMatch(/^kill switch /)
+    }
     expect(groupOf("fellowship", 40)).toBeUndefined()
     expect(groupOf("fellowship", 44)).toBeUndefined()
     expect(groupOf("open", 41)).toBeUndefined()
@@ -358,9 +366,17 @@ describe("tracksOf", () => {
     ])
   })
 
+  it("lists the kill switch tracks of the Fellowship", () => {
+    expect(titles("killSwitch", everything)).toEqual([
+      "Kill Switch Bots",
+      "Kill Switch Responders",
+      "Kill Switch Confirm",
+    ])
+  })
+
   it("lists nothing for a group whose tracks no chain has", () => {
-    // The bundled metadata is older than the runtimes that have the kill switch tracks.
-    expect(titles("killSwitch", everything)).toEqual([])
+    // The public has no kill switch tracks, and Kusama has no Fellowship.
+    expect(titles("killSwitch", [...polkadot, ...kusama])).toEqual([])
     expect(titles("core", [])).toEqual([])
   })
 })
