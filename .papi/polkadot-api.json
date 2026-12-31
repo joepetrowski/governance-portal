@@ -6,43 +6,43 @@
       "wsUrl": "wss://polkadot-asset-hub-rpc.polkadot.io",
       "metadata": ".papi/metadata/assetHub.scale",
       "genesis": "0x68d56f15f85d3136970ec16946040bc1752654e906147f7e43e9d539d7c3de2f",
-      "codeHash": "0x2a665e8eacaf8418d5dfdcc4548db54753b3e2dc4f8fc8d4ba5659c88eb90108"
+      "codeHash": "0xef8608bb27a2c3c5db86acb942883c86d919777c9be10ba987516c34c5e613fc"
     },
     "collectives": {
       "wsUrl": "wss://polkadot-collectives-rpc.polkadot.io",
       "metadata": ".papi/metadata/collectives.scale",
       "genesis": "0x46ee89aa2eedd13e988962630ec9fb7565964cf5023bb351f2b6b25c1b68b0b2",
-      "codeHash": "0x9b52886ffcb4d6c259f856fef36abc7ac69ce4396a4a8b5076b1b3f054d73db3"
+      "codeHash": "0x6b1c1419180bbd2cc5fa28e48752d6a9c571b4a20468fa3052eff871176e4b22"
     },
     "bridgeHub": {
       "wsUrl": "wss://polkadot-bridge-hub-rpc.polkadot.io",
       "metadata": ".papi/metadata/bridgeHub.scale",
       "genesis": "0xdcf691b5a3fbe24adc99ddc959c0561b973e329b1aef4c4b22e7bb2ddecb4464",
-      "codeHash": "0x9df5f4155530150fd791241b3ddcab1c35c2a6f3a197bb900543ac9f765866db"
+      "codeHash": "0xe9834da5ab399ec07f28f202815ec0d5510932cb7b81b66b26f4da6233e5dbd0"
     },
     "people": {
       "wsUrl": "wss://polkadot-people-rpc.polkadot.io",
       "metadata": ".papi/metadata/people.scale",
       "genesis": "0x67fa177a097bfa18f77ea95ab56e9bcdfeb0e5b8a40e46298bb93e16b6fc5008",
-      "codeHash": "0x9d69e29b0ea82d9235ea089f222ed467b186b7afa1ab9cc574aec46e268ee0f0"
+      "codeHash": "0x2fdee723c9afda98d535806fcd1b71cb0f30b1f32cb58bbefde4a2c8db843cdd"
     },
     "coretime": {
       "wsUrl": "wss://polkadot-coretime-rpc.polkadot.io",
       "metadata": ".papi/metadata/coretime.scale",
       "genesis": "0xefb56e30d9b4a24099f88820987d0f45fb645992416535d87650d98e00f46fc4",
-      "codeHash": "0x9029758fd8b1d59b4b264b6a77e20ad659d407b57fae4f4e7920aa1508c298f6"
+      "codeHash": "0xb9d1dd80c6aaaf65b1a2a62ad44aac10fda8e93b7af326242b919d0805add790"
     },
     "bulletin": {
       "wsUrl": "wss://bulletin-rpc.polkadot.io",
       "metadata": ".papi/metadata/bulletin.scale",
       "genesis": "0x2761c95259d59e55ae3daf756c1413b46e45a5a2987299f8ef8e5d8e4776cbc4",
-      "codeHash": "0xab221a94e337012ecceb078d0e05b6c848a2ca5dce5b184715ca731053005557"
+      "codeHash": "0x562364a2b543113bcc4a6c814cb28fb8ad86cd047f44a3c8c95104228c83c237"
     },
     "relay": {
       "chain": "polkadot",
       "metadata": ".papi/metadata/relay.scale",
       "genesis": "0x91b171bb158e2d3848fa23a9f1c25182fb8e20313b2c1eb49219da7a70ce90c3",
-      "codeHash": "0x940b42cf86ff353d581cfe808c128028897e5dd1cbe000a3bd32afea97eac864"
+      "codeHash": "0x5dff34f7c70a7ac33b2f30a8c2108fd3c65b8545fb12179aefe82472c47553dd"
     },
     "kusama": {
       "wsUrl": "wss://kusama-rpc.polkadot.io",
