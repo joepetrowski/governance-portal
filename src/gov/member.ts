@@ -31,7 +31,7 @@ import {
   getClient,
   RELAY_BLOCK_MS,
 } from "../chains"
-import { orNothing } from "../util"
+import { orNothing, orReject } from "../util"
 import { isCallTo, walk } from "./decode"
 import type { Proposal, Stage } from "./load"
 import { type ProxyType, sameAccount } from "./proxy"
@@ -663,12 +663,14 @@ export type MemberAction =
   "setActive" | "evidence" | "induct" | "register" | "payout" | "checkPayment" | "startCycle"
 
 const permits = new Map<string, Promise<Set<MemberAction>>>()
+/** How long the chain is given to say what a kind of proxy permits, in milliseconds. */
+const PERMITS_TIMEOUT_MS = 20_000
 
 /**
  * The member actions that a kind of proxy permits, asked of the chain's view function as in
  * `permissions` of `proxy.ts`. The runtime decides by the pallet and the call, so the arguments of
  * the calls asked about do not matter. Asked once for each kind; a failed answer is asked again on
- * the next call.
+ * the next call, and an answer that does not come in time counts as failed.
  */
 export function proxyPermits(proxyType: ProxyType): Promise<Set<MemberAction>> {
   let answer = permits.get(proxyType.type)
@@ -692,8 +694,12 @@ async function askPermits(proxyType: ProxyType): Promise<Set<MemberAction>> {
     ["checkPayment", salary.check_payment()],
     ["startCycle", salary.bump()],
   ]
-  const answers = await Promise.all(
-    calls.map(([, tx]) => api.view.Proxy.check_permissions(tx.decodedCall as never, proxyType)),
+  const answers = await orReject(
+    Promise.all(
+      calls.map(([, tx]) => api.view.Proxy.check_permissions(tx.decodedCall as never, proxyType)),
+    ),
+    PERMITS_TIMEOUT_MS,
+    "Timed out asking what the proxy permits",
   )
   return new Set(calls.filter((_, i) => answers[i]).map(([action]) => action))
 }

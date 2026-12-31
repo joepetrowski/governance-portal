@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs"
 import { getDynamicBuilder, getLookupFn } from "@polkadot-api/metadata-builders"
 import { decAnyMetadata, unifyMetadata } from "@polkadot-api/substrate-bindings"
 import { describe, expect, it } from "vitest"
-import { CHAIN_IDS, CHAINS, chainByParaId, chainsOf, NETWORK_IDS, NETWORKS } from "../src/chains"
+import {
+  CHAIN_IDS,
+  CHAINS,
+  chainByParaId,
+  chainsOf,
+  HYDRATION,
+  NETWORK_IDS,
+  NETWORKS,
+} from "../src/chains"
 import { SUBSQUARE_APIS } from "../src/gov/subsquare"
 
 describe("chain registry", () => {
@@ -54,12 +62,13 @@ describe("content security policy", () => {
       allowed.some((pattern) =>
         pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : host === pattern,
       )
-    for (const chain of CHAIN_IDS)
-      for (const rpc of CHAINS[chain].rpcs) {
-        const { protocol, hostname } = new URL(rpc)
-        expect(protocol, rpc).toBe("wss:")
-        expect(permits(hostname), `${rpc} is not allowed by netlify.toml`).toBe(true)
-      }
+    const rpcs = [...CHAIN_IDS.flatMap((chain) => CHAINS[chain].rpcs), ...HYDRATION.rpcs]
+    expect(HYDRATION.rpcs.length).toBeGreaterThan(0)
+    for (const rpc of rpcs) {
+      const { protocol, hostname } = new URL(rpc)
+      expect(protocol, rpc).toBe("wss:")
+      expect(permits(hostname), `${rpc} is not allowed by netlify.toml`).toBe(true)
+    }
   })
 
   it("allows the APIs of Subsquare", () => {

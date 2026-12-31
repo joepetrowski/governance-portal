@@ -3,9 +3,11 @@ import {
   duration,
   formatBalance,
   formatExact,
+  formatExactUnits,
   formatList,
   formatUnits,
   parseBalance,
+  parseUnits,
   percent,
   relativeTime,
   shortHex,
@@ -114,5 +116,30 @@ describe("relativeTime", () => {
     expect(relativeTime(now + hour, now)).toBe("in one hour")
     expect(relativeTime(now - 3 * 24 * hour, now)).toBe("three days ago")
     expect(relativeTime(now + 10 * 24 * hour, now)).toBe("in 10 days")
+  })
+})
+
+describe("amounts of an asset with its own decimals", () => {
+  it("are read as amounts of a network's token are", () => {
+    expect(parseUnits("1.5", 18)).toBe(1_500_000_000_000_000_000n)
+    expect(parseUnits("833", 6)).toBe(833_000_000n)
+    expect(parseUnits("0.000001", 6)).toBe(1n)
+    expect(parseUnits("0.0000001", 6)).toBeNull()
+    for (const input of ["", "1,5", "-1", ".5", "1e3"]) expect(parseUnits(input, 18)).toBeNull()
+  })
+
+  it("are shown in full, with the symbol if one is given", () => {
+    expect(formatExactUnits(5_833_333_330_000_000_000_000n, 18, "HOLLAR")).toBe(
+      "5,833.33333 HOLLAR",
+    )
+    expect(formatExactUnits(1_000_000n, 6, "USDT")).toBe("1 USDT")
+    expect(formatExactUnits(1n, 18, "HOLLAR")).toBe("0.000000000000000001 HOLLAR")
+  })
+
+  it("are shown as they are typed when no symbol is given", () => {
+    const amount = 5_833_333_330_000_000_000_000n
+    expect(formatExactUnits(amount, 18)).toBe("5833.33333")
+    expect(parseUnits(formatExactUnits(amount, 18), 18)).toBe(amount)
+    expect(formatExactUnits(0n, 18)).toBe("0")
   })
 })

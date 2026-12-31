@@ -31,9 +31,19 @@ The portal:
   demoted, flagged from a month before, and when it can next be promoted. From there the member
   chooses to ask for retention or promotion, and puts forward as evidence the link to the pull
   request of `polkadot-fellows/Evaluations` that argues for it. A member of rank 3 or higher can
-  also open the referendum that decides it. The member also sets its salary to active or passive,
-  and joins the payroll, registers, and claims its salary. A proxy of a member can do the same
-  for it, as far as its kind of proxy permits.
+  also open the referendum that decides it. A proxy of a member can do the same for it, as far
+  as its kind of proxy permits.
+- Shows a Fellowship member its salary in a panel of its own. There the member joins the
+  payroll, registers, and claims its salary, and sets its salary to active or passive. A proxy of
+  a member can do the same for it, as far as its kind of proxy permits. The panel also shows what
+  the member's account holds on Asset Hub of the assets that salaries are paid in: HOLLAR,
+  dotUSD, USDT, and USDC. Only these are looked for, and only once the panel is unfolded.
+- Converts the HOLLAR of a member's salary to DOT by way of Hydration, in one transaction that
+  the member's account signs on Asset Hub. Hydration swaps the HOLLAR and sends the DOT to the
+  same account on Asset Hub. It swaps only if that gives at least a minimum, which follows from
+  the price of the moment and the slippage that the member allows. Otherwise the HOLLAR comes
+  back to Asset Hub. Before anything is signed, the portal dry-runs every step on both chains,
+  and shows what would arrive and what the fees are.
 - Titles a Fellowship referendum that only retains or promotes a member by what it decides, such
   as "Retain Alice at Rank I", with the member by its identity on Polkadot. It does so only when
   the call is `FellowshipCore.approve`, `promote`, or `promote_fast` itself, on a track whose
@@ -85,14 +95,16 @@ when pertinent to evaluating a proposal.
 The page has up to three columns. The first holds the switches of the tracks. The second is about
 the network: the release wizard, the panel for proposing a call, approved upgrades, and the
 referenda. The third is there once a wallet is connected, and is about its accounts: Fellowship
-membership and account cleanup. The columns beside the network stay in view while the referenda
-scroll. The switches have their column from 1,280 pixels without a wallet and from 1,536 pixels
-with one, and are otherwise in a panel above the referenda. A window narrower than 1,280 pixels
-has one column, with the accounts above the network. There, the panels of the accounts are folded
-to a line each that says what needs attention, so that the referenda stay near the top.
-The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The
-release wizard and the panel for proposing a call are folded at any width, unless a link opened
-them. A submission that is under way is listed under "Your submissions" while its panel is folded.
+membership, Fellowship salary, and account cleanup. The columns beside the network stay in view
+while the referenda scroll. The switches have their column from 1,280 pixels without a wallet and
+from 1,536 pixels with one, and are otherwise in a panel above the referenda. A window narrower than
+1,280 pixels has one column, with the accounts above the network. There, the panels of the accounts
+are folded to a line each that says what needs attention, so that the referenda stay near the top.
+The membership panel is unfolded while it flags a demotion, unless the visitor folds it. The salary
+panel is unfolded only where the accounts have a column, and only while the member has a step to
+take, such as a claim. The release wizard and the panel for proposing a call are folded at any
+width, unless a link opened them. A submission that is under way is listed under "Your submissions"
+while its panel is folded.
 
 When possible, the portal presents information semantically. For example, instead of a generic
 "Proposal to `System.authorize_upgrade`", the portal matches the inner code hash with a Fellowship
@@ -122,6 +134,22 @@ kept only in the browser.
 The portal reads from public RPC endpoints. A connection that is open but has sent no block after
 three seconds is given up for the chain's next endpoint, or for a new connection to its only one.
 The wait doubles each time, up to 24 seconds, and the connection after that is left alone.
+
+The conversion of a salary is the one thing for which the portal reads a chain that is not a system
+chain. It connects to Hydration only when a member asks for a quote. A quote comes from dry runs: of
+the transaction itself on Asset Hub, of the message that it sends on Hydration, and of the message
+that Hydration sends back on Asset Hub. The same is done for a swap that fails, to show that the
+HOLLAR would come back. Asset Hub takes its fee for that through a small pool of HOLLAR and DOT,
+whose price is easily moved. The transaction therefore lets it take one HOLLAR at most, or a quarter
+of an amount of less than four HOLLAR, and the portal gives no quote unless the fee is well below
+that. If the fee came to more when the HOLLAR comes back, the HOLLAR would be trapped on Asset Hub.
+The same holds for the DOT that arrives, of which Asset Hub may take one DOT at most, or a quarter
+of a minimum of less than four DOT. The portal offers the transaction only if every step does what
+is expected, and what is signed is the call that was dry-run. A dry run that passes is strong
+evidence and not a guarantee: Prices move, and a chain can decide otherwise when the transaction
+runs. The minimum that the swap must give is what protects against the first. A quote can be acted
+on for two minutes. After the transaction is finalized, the portal watches the balances of the
+account on Asset Hub to say whether the DOT arrived or the HOLLAR came back.
 
 Runtimes that are in no release are checked less. A local runtime file is hashed in the browser,
 and its chain and version are read from the runtime itself, but nothing tells whether it is the

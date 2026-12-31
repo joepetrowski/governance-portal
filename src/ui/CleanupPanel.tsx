@@ -446,8 +446,7 @@ function Deposits(props: {
           <h3 className="font-semibold">Deposits and preimages</h3>
           <p className={`mt-1 ${muted}`}>
             The deposits of a finished referendum can be refunded, and so can the deposit of a
-            preimage that an account noted. Finding them means reading every referendum and preimage
-            of Asset Hub and Collectives, so it is done only when asked.
+            preimage that an account noted.
           </p>
         </div>
         <button

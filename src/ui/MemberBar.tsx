@@ -2,7 +2,6 @@ import { type ReactNode, useState } from "react"
 import { type FellowshipActor, useFellowship } from "../actor"
 import { type Snapshot, stageAnchor } from "../gov/load"
 import {
-  collectivesTime,
   demotionTone,
   EVALUATIONS_REPO,
   evaluationLink,
@@ -21,13 +20,6 @@ import {
   referendumTrack,
   referendumTx,
   relayTime,
-  type SalaryAsset,
-  salaryAction,
-  salaryOf,
-  type SalaryStep,
-  salaryStep,
-  salaryTx,
-  setActiveTx,
   type Wish,
   wishesOf,
 } from "../gov/member"
@@ -39,8 +31,10 @@ import { type Account, useWallet } from "../wallet"
 import { AccountName } from "./AccountName"
 import { Fold } from "./Fold"
 import { EvidenceBody } from "./EvidenceBody"
-import { formatDate, formatDateTime, formatUnits, relativeTime } from "./format"
+import { formatDate, relativeTime } from "./format"
+import { NotPermitted } from "./NotPermitted"
 import { OpenReferendum } from "./OpenReferendum"
+import { SalaryPanel } from "./SalaryPanel"
 import { choice, useSubmit } from "./tx"
 import { TxStatus } from "./TxStatus"
 
@@ -57,10 +51,6 @@ const FILL: Record<Tone, string> = {
   overdue: "bg-red-600 dark:bg-red-500",
   done: "bg-emerald-500",
 }
-
-/** An amount of the salary asset. Null if the asset could not be read, so that it is left out. */
-const amountOf = (amount: bigint, asset: SalaryAsset | null) =>
-  asset ? formatUnits(amount, asset.decimals, asset.symbol) : null
 
 /** A bar that fills as a period passes, with a line above it and one below. */
 function Meter(props: {
@@ -146,164 +136,6 @@ function PromotionMeter({ member }: { member: Member }) {
       fraction={eligible ? 1 : fractionOf(promotion.from, promotion.at, relayNow)}
       tone={eligible ? "done" : "calm"}
     />
-  )
-}
-
-/** Says why an action cannot be taken by proxy, or nothing when it can. */
-function NotPermitted(props: { permitted: Set<MemberAction> | null; action: MemberAction }) {
-  if (props.permitted?.has(props.action) ?? true) return null
-  return (
-    <p className={`mt-1 text-xs ${muted}`}>
-      {props.permitted === null
-        ? "Asking the chain what the proxy permits…"
-        : "The kind of proxy that the selected account has does not permit this."}
-    </p>
-  )
-}
-
-/** The text of a salary step, and its button if it has one. */
-function SalaryLine(props: {
-  member: Member
-  asset: SalaryAsset | null
-  step: SalaryStep
-  account: Account
-  actor: FellowshipActor
-  permitted: Set<MemberAction> | null
-  onChanged: () => void
-}) {
-  const { member, asset, step } = props
-  const cycle = member.salary!
-  const { state, busy, submit } = useSubmit(props.onChanged)
-  const when = (block: number) => {
-    const at = collectivesTime(member, block)
-    return `${formatDateTime(at)}, ${relativeTime(at)}`
-  }
-  const amount = (value: bigint) => amountOf(value, asset)
-  // The amount after a space, and a word, or nothing if it is not known.
-  const spaced = (value: bigint, word?: string) => {
-    const shown = amount(value)
-    return shown === null ? "" : ` ${word ? `${word} ` : ""}${shown}`
-  }
-  const level = member.active ? "active" : "passive"
-  const text = (() => {
-    switch (step.type) {
-      case "induct":
-        return "Not on the payroll. Join it to claim a salary from the next cycle."
-      case "register":
-        return (
-          `Registration is open until ${when(cycle.payoutFrom)}. Register to be paid` +
-          `${spaced(step.amount, "up to")} when payouts open.`
-        )
-      case "waitPayout":
-        return `Registered${spaced(step.amount, "for")}. Payouts open ${when(step.at)}.`
-      case "payout":
-        return step.registered
-          ? `Payouts are open. ${amount(step.amount) ?? "The registered salary"} is ready to claim.`
-          : "Payouts are open. The member did not register in this cycle, but can claim " +
-              `${amount(step.amount) ?? "its salary"} from what is left of the budget.`
-      case "checkPayment":
-        return (
-          `${amount(step.amount) ?? "The salary"} was sent in this cycle. If it has not arrived ` +
-          "on Asset Hub, check the payment: A failed one can then be claimed again, until the " +
-          "next cycle starts. A check made while the payment is still under way fails, and " +
-          "then costs a fee."
-        )
-      case "startCycle":
-        return "Nothing is left to claim in this cycle. Anyone may start the next one."
-      case "waitCycle":
-        return (
-          {
-            done: "Nothing is left to claim in this cycle.",
-            empty:
-              "The budget of this cycle is spent. Nothing is left to claim without a registration.",
-            zero: `The ${level} salary of rank ${member.rank} is zero.`,
-          }[step.reason] + ` The next cycle can start ${when(step.at)}.`
-        )
-    }
-  })()
-  const action = salaryAction(step)
-  const tx = salaryTx(step)
-  const label = {
-    induct: "Join the payroll",
-    register: "Register",
-    payout: "Claim",
-    checkPayment: "Check payment",
-    startCycle: "Start the next cycle",
-  }
-  return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm">
-          <span className="font-medium">Cycle {cycle.index}:</span> {text}
-        </p>
-        {action && tx && (
-          <button
-            type="button"
-            disabled={busy || !props.permitted?.has(action)}
-            className={choice(true)}
-            onClick={() => submit(asMember(tx, props.actor.proxy), props.account)}
-          >
-            {label[action as keyof typeof label]}
-          </button>
-        )}
-      </div>
-      {step.type === "payout" && (
-        <p className={`mt-1 text-xs ${muted}`}>
-          It is paid to the member&apos;s account on Asset Hub.{" "}
-          {member.collectivesNow < cycle.end
-            ? "The payout period ends when someone starts the next cycle, which can be " +
-              `${when(cycle.end)}.`
-            : "The payout period is over, but claims stay open until someone starts the next " +
-              "cycle."}
-        </p>
-      )}
-      {action && <NotPermitted permitted={props.permitted} action={action} />}
-      <TxStatus state={state} />
-    </div>
-  )
-}
-
-/** The salary level of the member, active or passive, and the button that switches it. */
-function ActiveChoice(props: {
-  member: Member
-  asset: SalaryAsset | null
-  account: Account
-  actor: FellowshipActor
-  permitted: Set<MemberAction> | null
-  onChanged: () => void
-}) {
-  const { member, asset } = props
-  const { state, busy, submit } = useSubmit(props.onChanged)
-  const next = !member.active
-  const name = (active: boolean) => (active ? "active" : "passive")
-  const pay = (active: boolean) => amountOf(active ? member.pay.active : member.pay.passive, asset)
-  const now = pay(member.active)
-  const then = pay(next)
-  return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm">
-          <span className="font-medium">Level:</span> {member.active ? "Active" : "Passive"}
-          {now && `, ${now} per cycle at rank ${member.rank}`}.
-          {then && ` As ${name(next)}, ${then}.`}
-        </p>
-        <button
-          type="button"
-          disabled={busy || !props.permitted?.has("setActive")}
-          className={choice(true)}
-          onClick={() => submit(asMember(setActiveTx(next), props.actor.proxy), props.account)}
-        >
-          Switch to {name(next)}
-        </button>
-      </div>
-      <p className={`mt-1 text-xs ${muted}`}>
-        The switch calls <code>FellowshipCore.set_active</code> with <code>is_active</code> set to{" "}
-        <code>{String(next)}</code>. It applies to salary that is not yet registered.
-        {!asset && " The salary asset could not be read, so amounts are not shown."}
-      </p>
-      <NotPermitted permitted={props.permitted} action="setActive" />
-      <TxStatus state={state} />
-    </div>
   )
 }
 
@@ -576,8 +408,8 @@ function Wishes(props: {
  * The standing of the Fellowship member that the selected account acts as: when its rank may be
  * demoted and when it may be promoted. Folded away below them, so that the panel stays small: the
  * choice between asking for retention and promotion, with the evidence and the referendum for
- * it, and the salary, with the step the member can take in the current cycle and its level.
- * Renders nothing when the account acts for no member.
+ * it. The salary of the member has a panel of its own below, `SalaryPanel`. Renders nothing when
+ * the account acts for no member.
  *
  * The panel is framed in amber when a demotion is a month away or less, and in red once it is
  * due. In a window that is too narrow for it to stand beside the referenda, it is above them and
@@ -613,7 +445,6 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
     onChanged()
   }
   const shared = { member, account, actor, permitted, onChanged: changed }
-  const step = member.salary && salaryStep(member.salary, salaryOf(member), member.collectivesNow)
   const urgent = tone !== "calm" && member.rank > 0
   const open =
     kinds.length > 0 &&
@@ -628,10 +459,6 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
         </span>
       )
     })
-  // Noted only when the selected account can claim it.
-  const claimable = step?.type === "payout" && (permitted?.has("payout") ?? false)
-  const claimAmount = step?.type === "payout" ? amountOf(step.amount, asset) : null
-
   // What the folded panel says of the deadline, which the meter gives in full.
   const deadline =
     member.demotion &&
@@ -642,93 +469,71 @@ export function MemberBar(props: { snapshot: Snapshot | null; onChanged: () => v
     }.`
 
   return (
-    <Fold
-      title="Fellowship membership"
-      note={
-        <>
-          Rank {member.rank}
-          {member.rank > 0 && member.tracked && (member.active ? ", active" : ", passive")}
-          {actor.proxy && ", by proxy"}.
-        </>
-      }
-      summary={
-        (deadline || claimable) && (
+    <>
+      <Fold
+        title="Fellowship membership"
+        note={
           <>
-            {deadline}
-            {claimable && (
-              <span className="text-emerald-700 dark:text-emerald-400">
-                {" "}
-                {claimAmount ?? "Salary"} to claim.
-              </span>
-            )}
+            Rank {member.rank}
+            {member.rank > 0 && member.tracked && (member.active ? ", active" : ", passive")}
+            {actor.proxy && ", by proxy"}.
           </>
-        )
-      }
-      open={wide || tone !== "calm"}
-      about={`${member.address}-${tone}`}
-      className={`@container mb-4 rounded-xl border p-4 shadow-sm ${frame}`}
-    >
-      {actor.proxy && (
-        <p className="mb-3 text-sm">
-          The membership of <AccountName address={member.address} network="polkadot" />, by proxy.
-        </p>
-      )}
+        }
+        summary={deadline}
+        open={wide || tone !== "calm"}
+        about={`${member.address}-${tone}`}
+        className={`@container mb-4 rounded-xl border p-4 shadow-sm ${frame}`}
+      >
+        {actor.proxy && (
+          <p className="mb-3 text-sm">
+            The membership of <AccountName address={member.address} network="polkadot" />, by proxy.
+          </p>
+        )}
 
-      {!member.tracked ? (
-        <p className={`text-sm ${muted}`}>
-          The Fellowship&apos;s core pallet does not track this member, so it has no deadlines,
-          evidence, or salary.
-        </p>
-      ) : (
-        <>
-          <div className="grid gap-4 @lg:grid-cols-2">
-            <DemotionMeter member={member} />
-            <PromotionMeter member={member} />
-          </div>
-
-          {urgent ? (
-            <p
-              role={tone === "overdue" ? "alert" : undefined}
-              className={`mt-3 text-sm font-medium ${
-                tone === "overdue"
-                  ? "text-red-800 dark:text-red-300"
-                  : "text-amber-900 dark:text-amber-200"
-              }`}
-            >
-              {tone === "overdue"
-                ? `Anyone can demote rank ${member.rank} now.`
-                : `Rank ${member.rank} can be demoted ` +
-                  `${relativeTime(relayTime(member, member.demotion!.at))}.`}{" "}
-              {open || "To keep it, put forward evidence and ask for a retention referendum."}
-            </p>
-          ) : (
-            open && <p className="mt-3 text-sm">{open}</p>
-          )}
-
-          <details className="mt-3">
-            <summary className="cursor-pointer text-sm font-medium text-zinc-700 dark:text-zinc-300">
-              Evidence, referendum, and salary
-              {claimable && (
-                <span className="font-normal text-emerald-700 dark:text-emerald-400">
-                  {" "}
-                  — {claimAmount ?? "Salary"} to claim
-                </span>
-              )}
-            </summary>
-            <div className="mt-3 space-y-3">
-              <h3 className="text-sm font-semibold">Retention and promotion</h3>
-              <Wishes key={member.address} {...shared} referenda={referenda} />
+        {!member.tracked ? (
+          <p className={`text-sm ${muted}`}>
+            The Fellowship&apos;s core pallet does not track this member, so it has no deadlines,
+            evidence, or salary.
+          </p>
+        ) : (
+          <>
+            <div className="grid gap-4 @lg:grid-cols-2">
+              <DemotionMeter member={member} />
+              <PromotionMeter member={member} />
             </div>
-            {((member.salary && step) || member.rank > 0) && (
-              <div className="mt-4 space-y-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                <h3 className="text-sm font-semibold">Salary</h3>
-                {member.salary && step && <SalaryLine {...shared} asset={asset} step={step} />}
-                {member.rank > 0 && <ActiveChoice {...shared} asset={asset} />}
-              </div>
+
+            {urgent ? (
+              <p
+                role={tone === "overdue" ? "alert" : undefined}
+                className={`mt-3 text-sm font-medium ${
+                  tone === "overdue"
+                    ? "text-red-800 dark:text-red-300"
+                    : "text-amber-900 dark:text-amber-200"
+                }`}
+              >
+                {tone === "overdue"
+                  ? `Anyone can demote rank ${member.rank} now.`
+                  : `Rank ${member.rank} can be demoted ` +
+                    `${relativeTime(relayTime(member, member.demotion!.at))}.`}{" "}
+                {open || "To keep it, put forward evidence and ask for a retention referendum."}
+              </p>
+            ) : (
+              open && <p className="mt-3 text-sm">{open}</p>
             )}
-          </details>
-        </>
-      )}
-    </Fold>
+
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                Evidence and referendum
+              </summary>
+              <div className="mt-3 space-y-3">
+                <h3 className="text-sm font-semibold">Retention and promotion</h3>
+                <Wishes key={member.address} {...shared} referenda={referenda} />
+              </div>
+            </details>
+          </>
+        )}
+      </Fold>
+      <SalaryPanel {...shared} asset={asset} snapshot={snapshot} />
+    </>
   )
 }

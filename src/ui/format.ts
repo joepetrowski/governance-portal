@@ -77,11 +77,20 @@ export function formatBalance(planck: bigint, network: Network): string {
  * An amount of a network's token in full, without rounding, such as "1,234.5 DOT". For amounts
  * that a user is about to commit, where the compact form could mislead.
  */
-export function formatExact(planck: bigint, network: Network): string {
-  const { decimals, token } = NETWORKS[network]
-  const whole = (planck / unit(network)).toLocaleString("en-US")
-  const fraction = (planck % unit(network)).toString().padStart(decimals, "0").replace(/0+$/, "")
-  return `${whole}${fraction ? `.${fraction}` : ""} ${token}`
+export const formatExact = (planck: bigint, network: Network): string =>
+  formatExactUnits(planck, NETWORKS[network].decimals, NETWORKS[network].token)
+
+/**
+ * An amount of an asset with the given decimals in full, without rounding, such as
+ * "1,234.5 HOLLAR". Without a symbol, it is the number alone and has no thousands separators,
+ * as `parseUnits` reads it.
+ */
+export function formatExactUnits(amount: bigint, decimals: number, symbol?: string): string {
+  const one = 10n ** BigInt(decimals)
+  const whole =
+    symbol === undefined ? (amount / one).toString() : (amount / one).toLocaleString("en-US")
+  const fraction = (amount % one).toString().padStart(decimals, "0").replace(/0+$/, "")
+  return `${whole}${fraction ? `.${fraction}` : ""}${symbol === undefined ? "" : ` ${symbol}`}`
 }
 
 /**
@@ -89,13 +98,19 @@ export function formatExact(planck: bigint, network: Network): string {
  * amount. Only digits and a period are accepted: A comma could be meant as a decimal mark or as a
  * thousands separator, and guessing wrong would change the amount tenfold or more.
  */
-export function parseBalance(input: string, network: Network): bigint | null {
-  const { decimals } = NETWORKS[network]
+export const parseBalance = (input: string, network: Network): bigint | null =>
+  parseUnits(input, NETWORKS[network].decimals)
+
+/**
+ * Parse a decimal amount of an asset with the given decimals, typed by a user, as `parseBalance`
+ * does for the token of a network. Returns null if it is not a valid amount.
+ */
+export function parseUnits(input: string, decimals: number): bigint | null {
   const match = /^(\d+)(?:\.(\d*))?$/.exec(input.trim())
   if (!match) return null
   const [, whole, fraction = ""] = match
   if (fraction.length > decimals) return null
-  return BigInt(whole) * unit(network) + BigInt(fraction.padEnd(decimals, "0"))
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0"))
 }
 
 /** An address shortened to its first and last six characters. */

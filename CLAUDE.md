@@ -36,6 +36,7 @@ the deployment. Read it first. This file holds the conventions that the README d
 ## Layout
 
 - `src/chains.ts`: the chains of each network, their RPC endpoints, and the typed API of each.
+  Also Hydration, which is read only to quote the conversion of a salary.
 - `src/gov/`: chain logic with no React in it: loading referenda, decoding calls, votes and locks,
   releases, identities. New chain logic goes here, with tests.
 - `src/ui/`: components. `src/use*.ts`: hooks that load data for them.
@@ -68,7 +69,8 @@ and dark mode, since type checks and tests do not show whether it works.
 - Show code that appears in running text preformatted, in the interface as well as in docs: a
   proposal title reads "Call `Staking.set_validator_count`".
 - Use the typed APIs from `src/chains.ts` (`relayApi`, `systemApi`, `peopleApi`, and the like)
-  instead of untyped calls.
+  instead of untyped calls. Hydration is the exception: `hydrationApi` is untyped, since
+  descriptors for it would add to what every visit loads. Check the shape of whatever it returns.
 - Text that comes from a chain or from GitHub is untrusted. Render it as text, never as HTML, and
   strip control and formatting characters from anything shown as a name. See `dataText` in
   `src/gov/identity.ts`.
@@ -89,10 +91,13 @@ As of December 2026 almost nothing that the portal reads has such an interface. 
 storage reads: referenda and their descriptions, votes, preimages, the scheduler's agenda, the
 whitelist and the dispatches that wait on it, the Fellowship and its members' deadlines, evidence,
 and salaries, the salary asset that Collectives names, balances, pending upgrades, the hash of a
-block's runtime code, identities, and proxies. There are two exceptions. Whether a kind of proxy
-permits a call is asked of the view function `Proxy.check_permissions`, and the metadata of the
-salary asset is asked of `Assets.get_metadata` or `ForeignAssets.get_metadata` on Asset Hub. Check
-again when the bundled metadata in `.papi/` is refreshed.
+block's runtime code, identities, and proxies. These are the exceptions. Whether a kind of proxy
+permits a call is asked of the view function `Proxy.check_permissions`. The metadata of the
+salary asset is asked of `Assets.get_metadata` or `ForeignAssets.get_metadata` on Asset Hub, and
+what an account holds of the assets that salaries are paid in of `balance_of` of the same
+pallets. The conversion of a salary is quoted with the runtime APIs `DryRunApi` of Asset Hub and
+Hydration, and `TransactionPaymentCallApi` of Asset Hub. Check again when the bundled metadata in
+`.papi/` is refreshed.
 
 ## Writing
 
@@ -123,8 +128,11 @@ Look hardest at these, and ask the maintainer before approving a change to any o
   `src/gov/member.ts`), the release wizard and the local runtimes it takes (`src/gov/local.ts`),
   the panel for proposing a call and the tracks it knows (`src/gov/propose.ts`,
   `src/gov/tracks.ts`, `src/ui/ProposeCall.tsx`), the step that both panels submit from
-  (`src/ui/SubmitStep.tsx`, `src/ui/submit.ts`), and `src/ui/opengov.ts`. The call that is signed
-  must match what the page shows.
+  (`src/ui/SubmitStep.tsx`, `src/ui/submit.ts`), `src/ui/opengov.ts`, and the salary panel and
+  the conversion of a salary (`src/ui/SalaryPanel.tsx`, `src/ui/ConvertSalary.tsx`,
+  `src/gov/convert.ts`). The call that is signed must match what the page shows. A conversion
+  moves a member's funds across chains: The XCM program in `tripTx` must give everything to the
+  account that signs, and a change to it must be dry-run with `scripts/convert.ts`.
 - **Signed messages:** `src/gov/subsquare.ts` and `src/ui/SubsquareEditor.tsx`. The message that
   the wallet signs must be the one that the page shows, and must name the referendum that the
   chain has.
